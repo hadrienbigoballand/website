@@ -36,6 +36,7 @@ const REF_OFFSET = new THREE.Vector3(1, 0, 0);
 const REF_UP = new THREE.Vector3(0, 0, 1);
 
 const RENDER_PX = 192;   // offscreen square, downsampled into each thumbnail
+const PHONE = matchMedia('(max-width: 820px)');
 
 
 export function createFilmstrip({ container, manifest, viewer, onSeek }) {
@@ -102,28 +103,14 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
   /** Decode every step of the loaded vertebra into its own static geometry.
    *  The viewer makes a fresh index view on each load, so its identity is the
    *  "has the vertebra changed" test. */
+  let indexAttr = null;
   function ensureStates(data) {
     if (builtFor === data.index) return;
     dispose();
     builtFor = data.index;
-
-    const index = new THREE.BufferAttribute(data.index, 1);
-    for (let i = 0; i < frames.length; i++) {
-      const positions = new Float32Array(data.nVerts * 3);
-      const normals = new Float32Array(data.nVerts * 3);
-      const ao = new Float32Array(data.nVerts);
-      viewer.sampleState(i + 1, positions, ao);
-      computeNormals(positions, data.index, normals);
-
-      const geometry = new THREE.BufferGeometry();
-      geometry.setIndex(index);
-      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-      geometry.setAttribute('aAo', new THREE.BufferAttribute(ao, 1));
-      geometry.computeBoundingSphere();
-      // Same fraction of the mesh as the column's clamped rule.
-      states.push({ geometry, thickness: OUTLINE_FRACTION * geometry.boundingSphere.radius });
-    }
+    indexAttr = new THREE.BufferAttribute(data.index, 1);
+    states = new Array(frames.length).fill(null);
+    stateFor(0, data);
 
     mesh = new THREE.Mesh(states[0].geometry, surfaceMaterial({ color: boneColor() }));
     outline = new THREE.Mesh(states[0].geometry, outlineMaterial(0.2));
@@ -134,10 +121,31 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
     scene.add(pivot);
   }
 
+  /** One step's geometry, decoded the first time it is drawn: building all
+   *  sixteen up front was the one long frame after every new vertebra. */
+  function stateFor(i, data) {
+    if (states[i]) return states[i];
+    const positions = new Float32Array(data.nVerts * 3);
+    const normals = new Float32Array(data.nVerts * 3);
+    const ao = new Float32Array(data.nVerts);
+    viewer.sampleState(i + 1, positions, ao);
+    computeNormals(positions, data.index, normals);
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(indexAttr);
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geometry.setAttribute('aAo', new THREE.BufferAttribute(ao, 1));
+    geometry.computeBoundingSphere();
+    // Same fraction of the mesh as the column's clamped rule.
+    states[i] = { geometry, thickness: OUTLINE_FRACTION * geometry.boundingSphere.radius };
+    return states[i];
+  }
+
   function dispose() {
     [mesh, outline].forEach((m) => { if (m) m.material.dispose(); });
     if (pivot) scene.remove(pivot);
-    states.forEach(({ geometry }) => geometry.dispose());
+    states.forEach((st) => st && st.geometry.dispose());
     states = [];
     builtFor = null;
     mesh = outline = pivot = null;
@@ -182,24 +190,52 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
       .multiply(viewer.stage.camera.quaternion.clone().invert());
   }
 
+  /* A redraw is a job, done a few thumbnails per frame within FRAME_BUDGET_MS,
+   * not all sixteen at once: decoding a step, its normals, two renders and two
+   * GPU-to-canvas copies each, sixteen times, was a frame of 100+ ms on a
+   * phone -- the hitch felt right after picking a vertebra. A new request
+   * restarts the job from the first thumbnail. */
+  const FRAME_BUDGET_MS = 6;
+  let job = null;
+
   function draw() {
     const data = viewer.frameData;
     if (!ready || !data) return;
+    if (held) { pending = true; return; }
 
     ensureStates(data);
     aimCamera(data);
     syncMatcap(renderer, scene, camera);
+    job = { data, next: 0 };
+    step();
+  }
+
+  function step() {
+    if (!job) return;
+    if (held) { pending = true; job = null; return; }
+    const { data } = job;
+    if (data.index !== builtFor) { job = null; return; }
+    const t0 = performance.now();
 
     const dpr = Math.min(window.devicePixelRatio, 2);
     const bone = boneColor();
     const src = srcColor();
 
-    for (let i = 0; i < frames.length; i++) {
-      mesh.geometry = outline.geometry = states[i].geometry;
-      outline.material.uniforms.uThickness.value = states[i].thickness;
+    for (let i = job.next; i < frames.length; i++) {
+      if (i > job.next && performance.now() - t0 > FRAME_BUDGET_MS) {
+        job.next = i;
+        queued = requestAnimationFrame(() => { queued = 0; step(); });
+        return;
+      }
+      const st = stateFor(i, data);
+      mesh.geometry = outline.geometry = st.geometry;
+      outline.material.uniforms.uThickness.value = st.thickness;
 
       const { btn, idle, idleCtx, live, liveCtx } = frames[i];
-      const w = Math.max(1, Math.round(btn.clientWidth * dpr));
+      // On a phone the strip's lens blows a frame up to 1.6x: render for that
+      // size, so the swollen frame stays sharp.
+      const lens = PHONE.matches ? 1.6 : 1;
+      const w = Math.max(1, Math.round(btn.clientWidth * dpr * lens));
 
       // Same grammar AND the same material state as the vertical selector:
       // unselected bone at 0.72, the pick at full opacity.
@@ -215,14 +251,32 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
       liveCtx.clearRect(0, 0, w, w);
       liveCtx.drawImage(renderer.domElement, 0, 0, w, w);
     }
+    job = null;
   }
 
   // At most one redraw per displayed frame, however many 'change' events the
   // controls fire in between: a drag sends one per pointer event.
   let queued = 0;
   function schedule() {
-    if (queued) return;
+    if (queued) cancelAnimationFrame(queued);   // a pending job step included
+    job = null;
     queued = requestAnimationFrame(() => { queued = 0; draw(); });
+  }
+
+  /* Held while the spine is being dragged: every vertebra crossed would
+   * otherwise rebuild the strip, sixteen thumbnails each time, for a vertebra
+   * the finger is already leaving. The thumbnails fade to say they are out of
+   * date, and the strip catches up once the finger lifts. */
+  let held = false;
+  let pending = false;
+  function hold(on) {
+    if (held === on) return;
+    held = on;
+    container.dataset.stale = String(on && pending);
+    if (!on) {
+      container.dataset.stale = 'false';
+      if (pending) { pending = false; schedule(); }
+    }
   }
 
   /* Rotating the big vertebra rotates the strip with it -- on release, not
@@ -284,7 +338,11 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
     render,
     stepAt,
     get debug() { return { scene, camera, mesh, outline, renderer }; },
-    redraw: schedule,
+    redraw() {
+      if (held) { pending = true; container.dataset.stale = 'true'; return; }
+      schedule();
+    },
+    hold,
     dispose() {
       resize.disconnect();
       cancelAnimationFrame(queued);

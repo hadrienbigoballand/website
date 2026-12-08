@@ -1106,13 +1106,15 @@ body.night .logos img {
   color: var(--src);
   pointer-events: none;
   white-space: nowrap;
-  transform: translateY(-50%);
+  /* Placed by transform (--lx, --ly from spine.js), not left/top: those
+     relaid the page on every frame of the column's lens. */
+  transform: translate(var(--lx, 0px), var(--ly, 0px)) translateY(-50%);
   padding-left: 7px;
   opacity: 0;
-  /* left/top glide as well as opacity: dragging down the column then carries
-     the name with it instead of teleporting it vertebra to vertebra. Short
+  /* It glides as well as fades: dragging down the column then carries the
+     name with it instead of teleporting it vertebra to vertebra. Short
      enough that a plain click still feels immediate. */
-  transition: opacity .14s, left .16s ease-out, top .16s ease-out;
+  transition: opacity .14s, transform .16s ease-out;
 }
 
 .spine-label[data-shown="true"] {
@@ -1125,7 +1127,7 @@ body.night .logos img {
 .spine-label[data-side="left"] {
   padding-left: 0;
   padding-right: 7px;
-  transform: translate(-100%, -50%);
+  transform: translate(var(--lx, 0px), var(--ly, 0px)) translate(-100%, -50%);
 }
 
 /* -------------------------------------------------------------- timeline -- */
@@ -1216,6 +1218,16 @@ body.night .logos img {
   aspect-ratio: 1;
   display: block;
   transition: opacity .16s;
+}
+
+/* The strip while the spine is being dragged: still the last vertebra's
+   steps, so faded until it catches up (filmstrip.js, hold()). */
+.filmstrip .frame {
+  transition: opacity .2s;
+}
+
+.filmstrip[data-stale="true"] .frame {
+  opacity: .35;
 }
 
 /* Two renders of the same step, bone and red, swapped without re-rendering. */
@@ -1644,8 +1656,14 @@ ol.refs li::before {
      of this one, and the difference term still clears the browser's bar. */
   /* The 28 px under the strip are the strip's own padding (see .filmstrip),
      not the section's: the thumb lands there as often as on the frames. */
+  /* dvh, not svh, here alone. The box stays 100lvh like every screen, so the
+     snap points never move (see .screen); what follows the browser's bar is
+     only the room inside it. With svh the strip sat at the same height either
+     way, and once the bar folded away the 80-odd px it had covered showed up
+     as a gap under the strip. With dvh the viewer above takes that room and
+     the strip stays the same distance from the bottom edge in both states. */
   #steps {
-    padding-bottom: calc(100lvh - 100svh);
+    padding-bottom: calc(100lvh - 100dvh);
   }
 
   /* No Play on a phone: the strip below is scrolled through instead, and the
@@ -1656,20 +1674,6 @@ ol.refs li::before {
 
   .timeline {
     position: relative;
-  }
-
-  /* The strip is a dial: whatever sits under its centre is the step shown.
-     The caret marks that centre. Red, the colour of the current step. */
-  .timeline::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 0;
-    transform: translateX(-50%);
-    border: 5px solid transparent;
-    border-top-color: var(--src);
-    border-bottom-width: 0;
-    pointer-events: none;
   }
 
   /* A scrolling strip of touchable frames rather than sixteen slivers. 44 px
@@ -1688,7 +1692,11 @@ ol.refs li::before {
     scrollbar-width: none;
     touch-action: pan-x;
     cursor: default;
-    padding: 0 calc(50% - 22px) 32px;
+    /* The top padding is the room the lens grows into (createStripLens() in
+       paper.js: 1.6 x 44 px is 26 px more), and the negative margin takes it
+       back out of the layout, so the frames sit where they always did. */
+    padding: 28px calc(50% - 22px) 32px;
+    margin-top: -28px;
     /* The ends fade out, so the strip reads as a wheel running on past the
        screen rather than as a row that was cut off. On the box, not on the
        content, so the fade stays put while the frames scroll through it. */
@@ -1705,6 +1713,22 @@ ol.refs li::before {
     flex: 0 0 44px;
     scroll-snap-align: center;
     cursor: pointer;
+  }
+
+  /* The lens (createStripLens() in paper.js), on the contents and never on
+     the slot itself, which is what the strip snaps to. From the bottom, so
+     they grow up into the strip's top padding. */
+  .filmstrip .frame canvas {
+    transform: var(--lens, none);
+    transform-origin: 50% 100%;
+    /* A layer each: a transform on an unlayered canvas repaints the whole
+       strip, mask included, on every frame of the lens. */
+    will-change: transform;
+  }
+
+  .filmstrip .frame-rest::before {
+    display: inline-block;
+    transform: var(--lens, none);
   }
 
   /* Step 0, the source before any step: a slot with no thumbnail, since the

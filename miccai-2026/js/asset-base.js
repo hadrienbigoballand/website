@@ -23,7 +23,7 @@
  * videos and bump RELEASE_TAG.
  */
 
-const ASSETS_TAG = 'assets-v1';
+const ASSETS_TAG = 'assets-v2';
 const RELEASE_TAG = 'miccai-2026-assets-v2';
 
 const CDN_BASE = `https://cdn.jsdelivr.net/gh/hadrienbigoballand/website@${ASSETS_TAG}/`;

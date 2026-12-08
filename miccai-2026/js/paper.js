@@ -581,9 +581,26 @@ function wireScrollScrub(stripEl, manifest, viewer, phoneMQ) {
   // whole pixels while the snap lands on the fractional layout, and half a
   // pixel of disagreement put the resting step at 5.01 -- which the strip
   // reads as "on the way to 6" and marks the wrong frame red.
+  //
+  // Measured once and kept, in the strip's own scroll coordinates, where they
+  // do not move: reading seventeen rects on every scroll frame -- and the lens
+  // writing styles in between -- forced a layout per slot per frame, and that
+  // is what made the strip stutter under the thumb. Remeasured on resize.
+  // The lens transforms what is inside each slot, never the slot, so these
+  // are the resting layout whatever the lens is doing.
+  let centres = null;
+  const measure = () => {
+    const base = stripEl.getBoundingClientRect().left - stripEl.scrollLeft;
+    centres = new Map(slots().map((el) => {
+      const r = el.getBoundingClientRect();
+      return [el, r.left + r.width / 2 - base];
+    }));
+  };
+  new ResizeObserver(() => { centres = null; }).observe(stripEl);
+  phoneMQ.addEventListener('change', () => { centres = null; });
   const centreOf = (el) => {
-    const r = el.getBoundingClientRect();
-    return r.left + r.width / 2 - stripEl.getBoundingClientRect().left + stripEl.scrollLeft;
+    if (!centres || !centres.has(el)) measure();
+    return centres.get(el);
   };
 
   function stepAtScroll() {
@@ -619,8 +636,11 @@ function wireScrollScrub(stripEl, manifest, viewer, phoneMQ) {
     }, { passive: true });
   }
 
+  const lens = createStripLens(stripEl, slots, centreOf, phoneMQ);
+
   let frame = 0;
   stripEl.addEventListener('scroll', () => {
+    lens.wake();
     if (!phoneMQ.matches || frame) return;
     // Once per frame is all the viewer can show, and a fling fires more.
     frame = requestAnimationFrame(() => {
@@ -654,6 +674,87 @@ function wireScrollScrub(stripEl, manifest, viewer, phoneMQ) {
   });
 
   return { scrollToStep, current: () => Math.round(stepAtScroll()) };
+}
+
+/* The strip's magnifier, the same as the spine's: while the strip is moving,
+ * the frames around the caret swell with a gaussian falloff and the others
+ * slide apart to make room, like the Dock. It closes again once the strip has
+ * come to rest.
+ *
+ * Transforms only. Scaling in place would make the swollen frames overlap, so
+ * each one is also pushed outwards by the integral of the extra width between
+ * it and the caret -- erf, in closed form -- which keeps the frame under the
+ * caret where it is and spaces the rest as if they really were that wide.
+ * Layout never changes, so neither does scrolling or the step read off it
+ * (centreOf() reads cached resting slots). The transform goes on what is INSIDE
+ * each slot, through --lens, never on the slot: Chrome snaps to a slot's
+ * transformed box, so moving the slot moved the snap point, the snap nudged
+ * the strip a pixel, the lens followed, and the strip never came to rest.
+ * They grow upwards, into a top padding the strip keeps for them (the
+ * scroller clips anything outside its own box). */
+const LENS_PEAK = 0.6;         // 1.6x on the frame under the caret
+const LENS_SIGMA = 1.15;       // in frames
+const LENS_RATE = 9;           // per second, opening and closing
+const LENS_HOLD_MS = 450;      // open this long after the last scroll event
+
+function erf(x) {
+  // Abramowitz-Stegun 7.1.26: 1e-7, far below a pixel.
+  const t = 1 / (1 + 0.3275911 * Math.abs(x));
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+    - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return x < 0 ? -y : y;
+}
+
+function createStripLens(stripEl, slots, centreOf, phoneMQ) {
+  let mag = 0, want = 0, raf = 0, last = 0, hold = null;
+  let seenLeft = stripEl.scrollLeft;
+
+  function apply() {
+    const els = slots();
+    if (mag < 1e-3) {
+      for (const el of els) el.style.removeProperty('--lens');
+      return;
+    }
+    const caret = stripEl.scrollLeft + stripEl.clientWidth / 2;
+    const pitch = els.length > 1 ? centreOf(els[1]) - centreOf(els[0]) : 48;
+    const width = els[0].offsetWidth || 44;
+    const push = width * LENS_PEAK * mag * LENS_SIGMA * Math.sqrt(Math.PI) / 2;
+    for (const el of els) {
+      const d = (centreOf(el) - caret) / pitch;
+      const scale = 1 + LENS_PEAK * mag * Math.exp(-((d / LENS_SIGMA) ** 2));
+      const dx = push * erf(d / LENS_SIGMA);
+      el.style.setProperty('--lens', `translateX(${dx.toFixed(2)}px) scale(${scale.toFixed(4)})`);
+    }
+  }
+
+  function tick(t) {
+    raf = 0;
+    const dt = last ? Math.min(0.05, (t - last) / 1000) : 1 / 60;
+    last = t;
+    if (!phoneMQ.matches) want = 0;
+    mag += (want - mag) * Math.min(1, dt * LENS_RATE);
+    if (Math.abs(want - mag) < 1e-3) mag = want;
+    apply();
+    if (mag !== want || want > 0) raf = requestAnimationFrame(tick);
+    else last = 0;
+  }
+
+  function run() { if (!raf) raf = requestAnimationFrame(tick); }
+
+  return {
+    /** The strip moved: open, and keep open until it has been still a while. */
+    wake() {
+      if (!phoneMQ.matches) return;
+      // Only a real move. The pushed frames change the scroller's overflow,
+      // and the scroll events that fires would otherwise hold it open forever.
+      if (Math.abs(stripEl.scrollLeft - seenLeft) < 0.5) return;
+      seenLeft = stripEl.scrollLeft;
+      want = 1;
+      clearTimeout(hold);
+      hold = setTimeout(() => { want = 0; run(); }, LENS_HOLD_MS);
+      run();
+    },
+  };
 }
 
 /* A light haptic tick, where the platform has one.
@@ -772,6 +873,8 @@ async function boot() {
       labelEl: document.getElementById('spine-label'),
       onSelect: (label) => { const e = byLabel.get(label); if (e) viewer.load(e); },
       isReady: (label) => { const e = byLabel.get(label); return !!e && !!binio.isLoaded?.(e.file); },
+      // The big view follows the finger; the strip waits for it to lift.
+      onDrag: (on) => timeline?.strip?.hold?.(on),
     });
 
     const first = byLabel.get(manifest.realLabel) || manifest.vertebrae[0];
