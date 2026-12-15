@@ -290,7 +290,7 @@ vec3 haloRamp(float t) {
  * its x and y are exactly where that normal sits on the baked sphere. The
  * bake keeps diffuse and specular apart (white base, then black base), so the
  * base colour tints only the diffuse part, as it does in the Principled BSDF. */
-const MATCAP_LOOKUP = `
+export const MATCAP_LOOKUP = `
 uniform sampler2D uMatcapWhite;
 uniform sampler2D uMatcapBlack;
 uniform vec3 emissive;

@@ -6,64 +6,27 @@
    registered one. What is drawn between them is a straight interpolation, so
    the strip is labelled in percent of the way, not in algorithm steps. */
 
-import { THREE, createStage, fitOrtho, srcColor, tgtColor, boneColor } from './viewer-core.js';
+import {
+  THREE, createStage, createScene, loadEnvironment, fitOrtho, srcColor, tgtColor, boneColor,
+} from './viewer-core.js';
 import { loadBlob, view, dequantise } from './binio.js';
+import { tubeSegments, tubeMesh, lightTubes } from './tubes.js';
 
 // The vertebra's pace, so the two Play buttons feel the same.
 const STEP_SECONDS = 0.42;
 
-/**
- * Round, softened points with a depth fade.
- *
- * THREE.PointsMaterial draws square sprites and gives every point the same
- * weight, which on 43k vessel samples reads as confetti. A disc with a feathered
- * rim, and far points dimmed, lets the tree read as a volume instead.
- */
-function dotMaterial(color, { size, opacity }) {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    uniforms: {
-      uColor: { value: color },
-      uSize: { value: size },
-      uOpacity: { value: opacity },
-      uPixelRatio: { value: 1 },
-      uNear: { value: 0 },
-      uFar: { value: 1 },
-    },
-    vertexShader: `
-      uniform float uSize;
-      uniform float uPixelRatio;
-      varying float vDepth;
-      void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vDepth = -mv.z;
-        gl_PointSize = uSize * uPixelRatio;
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: `
-      uniform vec3 uColor;
-      uniform float uOpacity;
-      uniform float uNear;
-      uniform float uFar;
-      varying float vDepth;
-      void main() {
-        vec2 c = gl_PointCoord - 0.5;
-        float d = length(c);
-        if (d > 0.5) discard;
-        float edge = smoothstep(0.5, 0.34, d);
-        float depth = mix(0.3, 1.0, smoothstep(uFar, uNear, vDepth));
-        gl_FragColor = vec4(uColor, uOpacity * edge * depth);
-      }`,
-  });
-}
+/* Tube radii, in mm. One per tree: the data carries no vessel calibre. The
+ * target is the thinner of the two, so that where the registration is right
+ * the source closes over it, and the blue left showing is what it missed. */
+const SOURCE_RADIUS = 0.62;
+const TARGET_RADIUS = 0.5;
 
 export function createLungsViewer({ container, lungs, nSteps, ui }) {
   const stage = createStage(container, { onFrame, onResize, radius: 200, touch: 'direct' });
   if (!stage) return null;
 
-  let sourcePos, deformedPos, targetPos, livePos, geometry;
-  let lines, sourceDots, targetLines, targetDots;
+  let sourcePos, deformedPos, targetPos;
+  let segments, sourceTubes;
   let halfW = 1;
   let halfH = 1;
   let sphere = null;         // bounds of what is drawn, for the thumbnails
@@ -72,7 +35,10 @@ export function createLungsViewer({ container, lungs, nSteps, ui }) {
   let playing = false;
 
   async function load() {
-    const buffer = await loadBlob(lungs.file);
+    const [buffer, env] = await Promise.all([
+      loadBlob(lungs.file),
+      loadEnvironment(stage.renderer),
+    ]);
     const b = lungs.buffers;
     const n = lungs.sourceTreeVerts;
 
@@ -80,52 +46,29 @@ export function createLungsViewer({ container, lungs, nSteps, ui }) {
     deformedPos = new Float32Array(n * 3);
     dequantise(view(buffer, b.sourceTreePoints), lungs.bboxMin, lungs.bboxSize, sourcePos);
     dequantise(view(buffer, b.deformedTreePoints), lungs.bboxMin, lungs.bboxSize, deformedPos);
-    livePos = new Float32Array(n * 3);
 
-    const idx = view(buffer, b.sourceTreeIndex);
-
-    geometry = new THREE.BufferGeometry();
-    const posAttr = new THREE.BufferAttribute(livePos, 3);
-    posAttr.setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute('position', posAttr);
-    geometry.setIndex(new THREE.BufferAttribute(idx, 1));
+    const tn = lungs.targetTreeVerts;
+    targetPos = new Float32Array(tn * 3);
+    dequantise(view(buffer, b.targetTreePoints), lungs.bboxMin, lungs.bboxSize, targetPos);
 
     // Source red, target blue: the same two roles as the vertebra screen, so
-    // the slider reads as red being carried onto blue. This replaces the
-    // residual colourmap that used to tint the tree.
-    const src = srcColor();
-    const tgt = tgtColor();
+    // the strip reads as red being carried onto blue.
+    segments = tubeSegments(view(buffer, b.sourceTreeIndex), sourcePos, deformedPos);
+    sourceTubes = tubeMesh(segments, { color: srcColor(), radius: SOURCE_RADIUS });
+    const targetTubes = tubeMesh(
+      tubeSegments(view(buffer, b.targetTreeIndex), targetPos),
+      { color: tgtColor(), radius: TARGET_RADIUS },
+    );
+    stage.scene.add(sourceTubes, targetTubes);
 
-    // toneMapped off: these are identity colours, not lit surfaces, and AgX
-    // would wash them out.
-    // The lines only hold the branching structure together; the dots carry the
-    // weight, since WebGL pins line width to 1 px almost everywhere.
-    lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
-      color: src, transparent: true, opacity: 0.22, toneMapped: false,
-    }));
-    sourceDots = new THREE.Points(geometry, dotMaterial(src, { size: 2.8, opacity: 0.95 }));
-    stage.scene.add(lines, sourceDots);
+    createScene(env).children.slice().forEach((c) => stage.scene.add(c));
+    if (env) {
+      stage.scene.environment = env;
+      stage.scene.environmentIntensity = 1.2;
+    }
+    lightTubes(stage.renderer, stage.scene);
 
-    // The target, as a quiet ghost to register against.
-    const tn = lungs.targetTreeVerts;
-    const tp = new Float32Array(tn * 3);
-    dequantise(view(buffer, b.targetTreePoints), lungs.bboxMin, lungs.bboxSize, tp);
-    targetPos = tp;
-    const tg = new THREE.BufferGeometry();
-    tg.setAttribute('position', new THREE.BufferAttribute(tp, 3));
-    tg.setIndex(new THREE.BufferAttribute(view(buffer, b.targetTreeIndex), 1));
-    targetLines = new THREE.LineSegments(tg, new THREE.LineBasicMaterial({
-      color: tgt, transparent: true, opacity: 0.16, toneMapped: false,
-    }));
-    // Wider than the source dots on purpose: once registered the two clouds
-    // coincide, and equal sizes would simply hide the target under the source.
-    // A blue halo around each red core says "these agree" instead.
-    targetDots = new THREE.Points(tg, dotMaterial(tgt, { size: 4.6, opacity: 0.55 }));
-    targetDots.renderOrder = -1;
-    targetLines.renderOrder = -2;
-    stage.scene.add(targetLines, targetDots);
-
-    apply(true);
+    apply();
     frame();
     ui.onLoaded();
   }
@@ -155,44 +98,22 @@ export function createLungsViewer({ container, lungs, nSteps, ui }) {
     fitOrtho(stage.camera, container, halfW, halfH, 1.02);
 
     sphere = box.getBoundingSphere(new THREE.Sphere());
-    const { radius } = sphere;
-    const dist = stage.camera.position.distanceTo(c);
-    const pr = stage.renderer.getPixelRatio();
-    [sourceDots, targetDots].forEach((p) => {
-      if (!p) return;
-      p.material.uniforms.uNear.value = dist - radius;
-      p.material.uniforms.uFar.value = dist + radius;
-      p.material.uniforms.uPixelRatio.value = pr;
-    });
-
     stage.controls.update();
     stage.invalidate();
   }
 
   function onResize() {
-    if (livePos) fitOrtho(stage.camera, container, halfW, halfH, 1.02);
+    if (sphere) fitOrtho(stage.camera, container, halfW, halfH, 1.02);
   }
 
-  /** The source carried `p` / nSteps of the way to its registered pose. */
-  function sample(p, out) {
-    const t = p / nSteps;
-    const u = 1 - t;
-    for (let i = 0, n = out.length; i < n; i++) {
-      out[i] = sourcePos[i] * u + deformedPos[i] * t;
-    }
-  }
-
-  function apply(force = false) {
-    if (!livePos) return;
-    sample(pos, livePos);
-    geometry.attributes.position.needsUpdate = true;
-    if (force) geometry.computeBoundingSphere();
+  function apply() {
+    sourceTubes.material.uniforms.uT.value = pos / nSteps;
     ui.onPosition(pos);
     stage.invalidate();
   }
 
   function onFrame(dt) {
-    if (!livePos) return false;
+    if (!sphere) return false;
     if (playing) {
       pos += dt / STEP_SECONDS;
       if (pos >= nSteps) {
@@ -227,64 +148,56 @@ export function createLungsViewer({ container, lungs, nSteps, ui }) {
       stage.invalidate();
     },
     /** What the strip draws from; null until the tree is loaded. */
-    get frameData() { return sphere ? { key: sourcePos, sphere } : null; },
-    sample,
+    get frameData() { return sphere ? { segments, sphere, nSteps } : null; },
     createPainter,
     dispose() { stage.dispose(); },
   };
 }
 
-/* The strip's thumbnails (see createFilmstrip() in filmstrip.js): the dots
- * alone, the 1 px lines being below what a thumbnail resolves. Nothing here is
- * lit, so the camera simply takes the main view's orientation. */
+// The column's bone tone, darkened: a twig a pixel wide has no contour to hold
+// it against the page, and at full strength it all but vanished.
+const REST_COLOR = boneColor().multiplyScalar(0.4);
+
+/* The strip's thumbnails (see createFilmstrip() in filmstrip.js): the source
+ * tree alone, in the same tubes, from the main view's angle. The matcap
+ * follows the view, so turning the camera does not change the light. */
 function createPainter({ scene, camera, renderer, viewer }) {
-  let geometry = null;
-  let dots = null;
+  let tubes = null;
   let builtFor = null;
   const back = new THREE.Vector3();
 
   function dispose() {
-    if (!dots) return;
-    scene.remove(dots);
-    geometry.dispose();
-    dots.material.dispose();
-    dots = geometry = builtFor = null;
+    if (!tubes) return;
+    scene.remove(tubes);
+    tubes.geometry.dispose();
+    tubes.material.dispose();
+    tubes = builtFor = null;
   }
 
   return {
-    lit: false,
-    begin({ key, sphere }) {
-      if (builtFor !== key) {
+    lit: true,
+    begin({ segments, sphere }) {
+      if (builtFor !== segments) {
         dispose();
-        builtFor = key;
-        geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(key.length), 3));
-        dots = new THREE.Points(geometry, dotMaterial(boneColor(), { size: 1.5, opacity: 0.8 }));
-        dots.frustumCulled = false;
-        scene.add(dots);
+        builtFor = segments;
+        tubes = tubeMesh(segments, { color: REST_COLOR, radius: SOURCE_RADIUS, minPx: 2 });
+        scene.add(tubes);
       }
+      lightTubes(renderer, scene);
       const { center, radius } = sphere;
       const half = radius * 0.74;
-      const dist = radius * 6;
       camera.quaternion.copy(viewer.stage.camera.quaternion);
       back.set(0, 0, 1).applyQuaternion(camera.quaternion);
-      camera.position.copy(center).addScaledVector(back, dist);
+      camera.position.copy(center).addScaledVector(back, radius * 6);
       camera.left = -half; camera.right = half;
       camera.top = half; camera.bottom = -half;
       camera.near = 0.01;
       camera.far = radius * 30;
       camera.updateProjectionMatrix();
-      const u = dots.material.uniforms;
-      u.uNear.value = dist - radius;
-      u.uFar.value = dist + radius;
-      u.uPixelRatio.value = renderer.getPixelRatio();
     },
-    isCurrent: ({ key }) => key === builtFor,
-    pose(i) {
-      viewer.sample(i + 1, geometry.attributes.position.array);
-      geometry.attributes.position.needsUpdate = true;
-    },
-    tint(picked) { dots.material.uniforms.uColor.value = picked ? srcColor() : boneColor(); },
+    isCurrent: ({ segments }) => segments === builtFor,
+    pose(i, { nSteps }) { tubes.material.uniforms.uT.value = (i + 1) / nSteps; },
+    tint(picked) { tubes.material.uniforms.uColor.value = picked ? srcColor() : REST_COLOR; },
     refreshTheme() {},
     dispose,
   };
