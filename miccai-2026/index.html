@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="css/paper.css?v=84">
+  <link rel="stylesheet" href="css/paper.css?v=85">
 
   <script>
     // Same key and classes as the main site, so the theme carries across.
@@ -48,20 +48,7 @@
     </svg>
   </a>
 
-  <!-- A phone only: the colouring of the steps viewer, as an icon level with
-       the back arrow. The text toggles under the viewer do this on a wide
-       window. -->
-  <button id="colour-btn" aria-label="Colouring" aria-haspopup="menu" aria-expanded="false"
-    aria-controls="colour-menu">
-    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.1"
-      stroke-linejoin="round" aria-hidden="true">
-      <path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.1 0 1.7-.7 1.7-1.6 0-1-.9-1.5-.9-2.5 0-.9.7-1.6 1.7-1.6h2.2c2.1 0 3.8-1.7 3.8-3.9C20.5 6.7 16.7 3.5 12 3.5Z" />
-      <circle cx="7.6" cy="12" r="1.1" fill="currentColor" stroke="none" />
-      <circle cx="9.4" cy="7.9" r="1.1" fill="currentColor" stroke="none" />
-      <circle cx="14.4" cy="7.6" r="1.1" fill="currentColor" stroke="none" />
-    </svg>
-  </button>
-  <!-- A phone only, beside the palette: hides the spine selector so the
+  <!-- A phone only, level with the back arrow: hides the spine selector so the
        vertebra can take the whole width. Shown by default. The icon is the
        column the button hides, as the selector shows it: in profile, five
        vertebrae down its S curve, bodies in front and growing towards the
@@ -93,13 +80,6 @@
       </g>
     </svg>
   </button>
-  <div id="colour-menu" role="menu" aria-label="Colouring" hidden>
-    <button role="menuitemradio" data-mode="-1" aria-checked="true">Registration</button>
-    <button role="menuitemradio" data-mode="0" aria-checked="false">By coordinates</button>
-    <button role="menuitemradio" data-mode="1" aria-checked="false">By FPFH</button>
-    <button role="menuitemradio" data-mode="2" aria-checked="false">By the full feature vector</button>
-    <p class="note" hidden>Only the fully registered vertebra carries the features.</p>
-  </div>
 
   <main id="deck">
 
@@ -243,8 +223,6 @@
 
       <div class="viewer-controls">
         <button class="linkish" id="kernel-toggle" aria-pressed="false">Show the kernel under the mouse pointer</button>
-        <button class="linkish" id="feature-toggle" aria-pressed="false">Colour by the features</button>
-        <button class="linkish" id="feature-mode" hidden></button>
         <span class="mono" id="kernel-radius"></span>
       </div>
 
@@ -286,10 +264,10 @@
         expiration. Without any tuning, and in just 20 seconds per pair for 40k points, it achieves a
         mean landmark error of 3.08 mm, compared to 2 mm for the state of the art.
       </p>
-      <div class="slider-row">
-        <label class="mono" for="lungs-slider">source</label>
-        <input type="range" id="lungs-slider" min="0" max="1000" value="1000">
-        <label class="mono" for="lungs-slider">registered</label>
+      <div class="timeline" id="lungs-timeline">
+        <button class="play linkish" id="lungs-play" aria-label="Play the registration">Play</button>
+        <div class="filmstrip" id="lungs-ticks" role="slider" aria-label="Registration progress" aria-valuemin="0"
+          aria-valuemax="100" aria-valuenow="0" tabindex="0"></div>
       </div>
     </section>
 
@@ -350,7 +328,7 @@
     </style>
   </noscript>
 
-  <script type="module" src="js/paper.js?v=47"></script>
+  <script type="module" src="js/paper.js?v=48"></script>
 </body>
 
 </html>

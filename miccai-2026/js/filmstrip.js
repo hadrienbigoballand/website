@@ -23,6 +23,9 @@
  * millisecond -- but decoding the 16 states and recomputing their normals on
  * every pass. Those depend on the vertebra alone, not on the angle, so they are
  * built once per load and a redraw is then only a rotation and the draws.
+ *
+ * The row, the redraw jobs and the gestures do not care what is drawn: that is
+ * a "painter". The vertebra's is below; the lungs bring their own (lungs.js).
  */
 
 import {
@@ -39,7 +42,19 @@ const RENDER_PX = 192;   // offscreen square, downsampled into each thumbnail
 const PHONE = matchMedia('(max-width: 820px)');
 
 
-export function createFilmstrip({ container, manifest, viewer, onSeek }) {
+/**
+ * `titles` has one entry per thumbnail. `createPainter({ scene, camera,
+ * renderer, count, viewer })` returns what draws them:
+ *   lit              whether the scene needs the HDRI and the key light
+ *   begin(data)      (re)build for `data` and aim the camera
+ *   isCurrent(data)  whether what was built is still for `data`
+ *   pose(i, data)    put step i + 1 in the scene
+ *   tint(picked)     colour it at rest, or as the picked step
+ *   refreshTheme(), dispose()
+ */
+export function createFilmstrip({
+  container, titles, viewer, onSeek, createPainter = createMeshPainter,
+}) {
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({
@@ -59,10 +74,11 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
 
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+  const painter = createPainter({ scene, camera, renderer, count: titles.length, viewer });
   let ready = false;
 
-  loadEnvironment(renderer).then((env) => {
-    createScene(env).children.slice().forEach((c) => scene.add(c));
+  (painter.lit ? loadEnvironment(renderer) : Promise.resolve(null)).then((env) => {
+    if (painter.lit) createScene(env).children.slice().forEach((c) => scene.add(c));
     if (env) {
       scene.environment = env;
       scene.environmentIntensity = 1.2;
@@ -74,12 +90,11 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
   /* ------------------------------------------------------------- the row -- */
 
   const frames = [];
-  for (let i = 0; i < manifest.nSteps; i++) {
+  for (let i = 0; i < titles.length; i++) {
     const btn = document.createElement('button');
     btn.className = 'frame';
-    btn.setAttribute('aria-label', `Step ${i + 1}`);
-    const step = manifest.steps[i];
-    btn.title = `step ${i + 1} — mean displacement ${step.mean_u_norm.toFixed(2)} mm`;
+    btn.setAttribute('aria-label', titles[i].label);
+    btn.title = titles[i].title;
     const idle = document.createElement('canvas');
     idle.className = 'c-idle';
     const live = document.createElement('canvas');
@@ -94,101 +109,7 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
     });
   }
 
-  /* ------------------------------------------------------------ geometry -- */
-
-  let mesh, outline, pivot;
-  let states = [];      // { geometry, thickness } per step, built once per load
-  let builtFor = null;  // the index array the states were built from
-
-  /** Decode every step of the loaded vertebra into its own static geometry.
-   *  The viewer makes a fresh index view on each load, so its identity is the
-   *  "has the vertebra changed" test. */
-  let indexAttr = null;
-  function ensureStates(data) {
-    if (builtFor === data.index) return;
-    dispose();
-    builtFor = data.index;
-    indexAttr = new THREE.BufferAttribute(data.index, 1);
-    states = new Array(frames.length).fill(null);
-    stateFor(0, data);
-
-    mesh = new THREE.Mesh(states[0].geometry, surfaceMaterial({ color: boneColor() }));
-    outline = new THREE.Mesh(states[0].geometry, outlineMaterial(0.2));
-    // The geometry sits in patient coordinates, so it is shifted back to the
-    // origin before the pivot can spin it about its own centre.
-    pivot = new THREE.Group();
-    pivot.add(mesh, outline);
-    scene.add(pivot);
-  }
-
-  /** One step's geometry, decoded the first time it is drawn: building all
-   *  sixteen up front was the one long frame after every new vertebra. */
-  function stateFor(i, data) {
-    if (states[i]) return states[i];
-    const positions = new Float32Array(data.nVerts * 3);
-    const normals = new Float32Array(data.nVerts * 3);
-    const ao = new Float32Array(data.nVerts);
-    viewer.sampleState(i + 1, positions, ao);
-    computeNormals(positions, data.index, normals);
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setIndex(indexAttr);
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    geometry.setAttribute('aAo', new THREE.BufferAttribute(ao, 1));
-    geometry.computeBoundingSphere();
-    // Same fraction of the mesh as the column's clamped rule.
-    states[i] = { geometry, thickness: OUTLINE_FRACTION * geometry.boundingSphere.radius };
-    return states[i];
-  }
-
-  function dispose() {
-    [mesh, outline].forEach((m) => { if (m) m.material.dispose(); });
-    if (pivot) scene.remove(pivot);
-    states.forEach((st) => st && st.geometry.dispose());
-    states = [];
-    builtFor = null;
-    mesh = outline = pivot = null;
-  }
-
   /* -------------------------------------------------------------- render -- */
-
-  const centre = new THREE.Vector3();
-
-  /**
-   * Fixed camera, turning subject.
-   *
-   * Framed on the bounding sphere, so no rotation can push the vertebra out of
-   * frame, and identically for all 16 or it would jitter along the strip.
-   */
-  function aimCamera(data) {
-    centre.set(
-      data.bboxMin[0] + data.bboxSize[0] / 2,
-      data.bboxMin[1] + data.bboxSize[1] / 2,
-      data.bboxMin[2] + data.bboxSize[2] / 2,
-    );
-    const radius = 0.5 * Math.hypot(...data.bboxSize);
-
-    camera.up.copy(REF_UP);
-    camera.position.copy(centre).addScaledVector(REF_OFFSET, radius * 6);
-    camera.lookAt(centre);
-    const half = radius * 0.74;
-    camera.left = -half; camera.right = half;
-    camera.top = half; camera.bottom = -half;
-    camera.near = 0.01;
-    camera.far = radius * 30;
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-
-    // Show what the main view shows: for the subject to face this camera the
-    // way it faces the main one, turn it by q_here * q_main^-1.
-    pivot.position.copy(centre);
-    mesh.position.copy(centre).negate();
-    outline.position.copy(centre).negate();
-    pivot.quaternion
-      .copy(camera.quaternion)
-      .multiply(viewer.stage.camera.quaternion.clone().invert());
-  }
 
   /* A redraw is a job, done a few thumbnails per frame within FRAME_BUDGET_MS,
    * not all sixteen at once: decoding a step, its normals, two renders and two
@@ -203,9 +124,7 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
     if (!ready || !data) return;
     if (held) { pending = true; return; }
 
-    ensureStates(data);
-    aimCamera(data);
-    syncMatcap(renderer, scene, camera);
+    painter.begin(data);
     job = { data, next: 0 };
     step();
   }
@@ -214,12 +133,10 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
     if (!job) return;
     if (held) { pending = true; job = null; return; }
     const { data } = job;
-    if (data.index !== builtFor) { job = null; return; }
+    if (!painter.isCurrent(data)) { job = null; return; }
     const t0 = performance.now();
 
     const dpr = Math.min(window.devicePixelRatio, 2);
-    const bone = boneColor();
-    const src = srcColor();
 
     for (let i = job.next; i < frames.length; i++) {
       if (i > job.next && performance.now() - t0 > FRAME_BUDGET_MS) {
@@ -227,9 +144,7 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
         queued = requestAnimationFrame(() => { queued = 0; step(); });
         return;
       }
-      const st = stateFor(i, data);
-      mesh.geometry = outline.geometry = st.geometry;
-      outline.material.uniforms.uThickness.value = st.thickness;
+      painter.pose(i, data);
 
       const { btn, idle, idleCtx, live, liveCtx } = frames[i];
       // On a phone the strip's lens blows a frame up to 1.6x: render for that
@@ -237,15 +152,13 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
       const lens = PHONE.matches ? 1.6 : 1;
       const w = Math.max(1, Math.round(btn.clientWidth * dpr * lens));
 
-      // Same grammar AND the same material state as the vertical selector:
-      // unselected bone at 0.72, the pick at full opacity.
-      mesh.material.color.copy(bone);
+      painter.tint(false);
       renderer.render(scene, camera);
       if (idle.width !== w) { idle.width = w; idle.height = w; }
       idleCtx.clearRect(0, 0, w, w);
       idleCtx.drawImage(renderer.domElement, 0, 0, w, w);
 
-      mesh.material.color.copy(src);
+      painter.tint(true);
       renderer.render(scene, camera);
       if (live.width !== w) { live.width = w; live.height = w; }
       liveCtx.clearRect(0, 0, w, w);
@@ -306,7 +219,7 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
     settle = setTimeout(schedule, SETTLE_MS);
   });
   window.addEventListener('themechange', () => {
-    if (outline) refreshOutlineColor(outline.material);
+    painter.refreshTheme();
     schedule();
   });
 
@@ -337,7 +250,6 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
   return {
     render,
     stepAt,
-    get debug() { return { scene, camera, mesh, outline, renderer }; },
     redraw() {
       if (held) { pending = true; container.dataset.stale = 'true'; return; }
       schedule();
@@ -347,8 +259,124 @@ export function createFilmstrip({ container, manifest, viewer, onSeek }) {
       resize.disconnect();
       cancelAnimationFrame(queued);
       clearTimeout(settle);
-      dispose();
+      painter.dispose();
       renderer.dispose();
     },
+  };
+}
+
+/* The vertebra, lit and outlined. */
+function createMeshPainter({ scene, camera, renderer, count, viewer }) {
+  /* ------------------------------------------------------------ geometry -- */
+
+  let mesh, outline, pivot;
+  let states = [];      // { geometry, thickness } per step, built once per load
+  let builtFor = null;  // the index array the states were built from
+
+  /** Decode every step of the loaded vertebra into its own static geometry.
+   *  The viewer makes a fresh index view on each load, so its identity is the
+   *  "has the vertebra changed" test. */
+  let indexAttr = null;
+  function ensureStates(data) {
+    if (builtFor === data.index) return;
+    dispose();
+    builtFor = data.index;
+    indexAttr = new THREE.BufferAttribute(data.index, 1);
+    states = new Array(count).fill(null);
+    stateFor(0, data);
+
+    mesh = new THREE.Mesh(states[0].geometry, surfaceMaterial({ color: boneColor() }));
+    outline = new THREE.Mesh(states[0].geometry, outlineMaterial(0.2));
+    // The geometry sits in patient coordinates, so it is shifted back to the
+    // origin before the pivot can spin it about its own centre.
+    pivot = new THREE.Group();
+    pivot.add(mesh, outline);
+    scene.add(pivot);
+  }
+
+  /** One step's geometry, decoded the first time it is drawn: building all
+   *  sixteen up front was the one long frame after every new vertebra. */
+  function stateFor(i, data) {
+    if (states[i]) return states[i];
+    const positions = new Float32Array(data.nVerts * 3);
+    const normals = new Float32Array(data.nVerts * 3);
+    const ao = new Float32Array(data.nVerts);
+    viewer.sampleState(i + 1, positions, ao);
+    computeNormals(positions, data.index, normals);
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(indexAttr);
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geometry.setAttribute('aAo', new THREE.BufferAttribute(ao, 1));
+    geometry.computeBoundingSphere();
+    // Same fraction of the mesh as the column's clamped rule.
+    states[i] = { geometry, thickness: OUTLINE_FRACTION * geometry.boundingSphere.radius };
+    return states[i];
+  }
+
+  function dispose() {
+    [mesh, outline].forEach((m) => { if (m) m.material.dispose(); });
+    if (pivot) scene.remove(pivot);
+    states.forEach((st) => st && st.geometry.dispose());
+    states = [];
+    builtFor = null;
+    mesh = outline = pivot = null;
+  }
+
+  const centre = new THREE.Vector3();
+
+  /**
+   * Fixed camera, turning subject.
+   *
+   * Framed on the bounding sphere, so no rotation can push the vertebra out of
+   * frame, and identically for all 16 or it would jitter along the strip.
+   */
+  function aimCamera(data) {
+    centre.set(
+      data.bboxMin[0] + data.bboxSize[0] / 2,
+      data.bboxMin[1] + data.bboxSize[1] / 2,
+      data.bboxMin[2] + data.bboxSize[2] / 2,
+    );
+    const radius = 0.5 * Math.hypot(...data.bboxSize);
+
+    camera.up.copy(REF_UP);
+    camera.position.copy(centre).addScaledVector(REF_OFFSET, radius * 6);
+    camera.lookAt(centre);
+    const half = radius * 0.74;
+    camera.left = -half; camera.right = half;
+    camera.top = half; camera.bottom = -half;
+    camera.near = 0.01;
+    camera.far = radius * 30;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+
+    // Show what the main view shows: for the subject to face this camera the
+    // way it faces the main one, turn it by q_here * q_main^-1.
+    pivot.position.copy(centre);
+    mesh.position.copy(centre).negate();
+    outline.position.copy(centre).negate();
+    pivot.quaternion
+      .copy(camera.quaternion)
+      .multiply(viewer.stage.camera.quaternion.clone().invert());
+  }
+
+  return {
+    lit: true,
+    begin(data) {
+      ensureStates(data);
+      aimCamera(data);
+      syncMatcap(renderer, scene, camera);
+    },
+    isCurrent: (data) => data.index === builtFor,
+    pose(i, data) {
+      const st = stateFor(i, data);
+      mesh.geometry = outline.geometry = st.geometry;
+      outline.material.uniforms.uThickness.value = st.thickness;
+    },
+    // Same grammar AND the same material state as the vertical selector.
+    tint(picked) { mesh.material.color.copy(picked ? srcColor() : boneColor()); },
+    refreshTheme() { if (outline) refreshOutlineColor(outline.material); },
+    dispose,
   };
 }

@@ -286,21 +286,6 @@ vec3 haloRamp(float t) {
 }
 `;
 
-/* The FPFH colouring of video 1.
- *
- * The colours themselves are NOT computed here. They are the joint PCA of the
- * two clouds' FPFH histograms, fitted upstream on the CONCATENATION of source
- * and target -- fitted per cloud, homologous regions cannot come out with
- * comparable colours at all, which is the whole point of showing them. The
- * page receives the finished display values and does two things to them, both
- * of which Blender also does and neither of which is a choice:
- *
- *   srgb -> linear, because the PCA maps to display values and a shader works
- *   in linear; and a saturation of 1.45, the FPFH palette's own, applied in
- *   HSV exactly as Blender's Hue/Saturation node applies it.
- *
- * Reimplementing the projection here instead would let the page and the film
- * drift apart on the one figure whose argument is that the two agree. */
 /* The matcap lookup. `normal` is view space, and with an orthographic camera
  * its x and y are exactly where that normal sits on the baked sphere. The
  * bake keeps diffuse and specular apart (white base, then black base), so the
@@ -317,63 +302,8 @@ vec3 matcapShade(vec3 base, vec3 n) {
 }
 `;
 
-const FEATURE_UNIFORMS = [
-  'uFeatMix', 'uFeatMode', 'uXyzComps', 'uXyzMu', 'uXyzLo', 'uXyzHi',
-  'uBothPos', 'uBothNrm', 'uBothMuPos', 'uBothMuNrm', 'uBothLo', 'uBothHi',
-  'uBothWn',
-];
-
-/** Rows of a 3x3 given as [[r0],[r1],[r2]] into a three Matrix3 (column-major
- *  storage, so the rows go in transposed). */
-export function setMatrix3Rows(m3, rows) {
-  m3.set(rows[0][0], rows[0][1], rows[0][2],
-         rows[1][0], rows[1][1], rows[1][2],
-         rows[2][0], rows[2][1], rows[2][2]);
-  return m3;
-}
-
-const FEATURE_COLOUR = `
-vec3 featRgb2hsv(vec3 c) {
-  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
-  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-  float d = q.x - min(q.w, q.y);
-  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)),
-              d / (q.x + 1e-10), q.x);
-}
-vec3 featHsv2rgb(vec3 c) {
-  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
-  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
-}
-vec3 featureColour(vec3 srgb) {
-  vec3 lin = pow(clamp(srgb, 0.0, 1.0), vec3(2.2));
-  vec3 hsv = featRgb2hsv(lin);
-  hsv.y = clamp(hsv.y * 1.45, 0.0, 1.0);
-  return featHsv2rgb(hsv);
-}
-/* The two LIVE colourings. Each is affine in register.py's feature vector, so
-   it is one small matrix per block plus a constant -- which is why the
-   coordinate part can read the position the point currently has and the normal
-   part the normal it currently has, and the colour really does follow the bone
-   as it deforms. Only the 33-dimensional FPFH block is fixed per vertex, folded
-   upstream into aBothPart.
-   COORD_SATURATION is 1.0 in the film, so unlike the FPFH palette these two get
-   no saturation lift: linearise and stop. */
-vec3 coordColour(vec3 posMm) {
-  vec3 p = uXyzComps * (posMm - uXyzMu);
-  return pow(clamp((p - uXyzLo) / (uXyzHi - uXyzLo), 0.0, 1.0), vec3(2.2));
-}
-vec3 bothColour(vec3 posMm, vec3 nrm) {
-  vec3 p = uBothPos * (posMm - uBothMuPos)
-         + uBothNrm * (uBothWn * nrm - uBothMuNrm)
-         + vBothPart;
-  return pow(clamp((p - uBothLo) / (uBothHi - uBothLo), 0.0, 1.0), vec3(2.2));
-}
-`;
-
 export function surfaceMaterial({
-  color, opacity = 1, roughness = ROUGHNESS, kernel = false, features = false,
+  color, opacity = 1, roughness = ROUGHNESS, kernel = false,
 }) {
   const mat = new THREE.MeshMatcapMaterial({
     color,
@@ -385,15 +315,6 @@ export function surfaceMaterial({
   // The halo replaces the base colour BEFORE the AO multiply, because in
   // Blender the ramp is what patte_tail() receives -- the modelling darkens the
   // halo as it darkens the bone, and a halo that ignored AO would float.
-  // uFeatMode: 0 coordinates, 1 FPFH, 2 the full vector -- video 1's own order.
-  const featureBlock = features ? `
-  {
-    vec3 fc = uFeatMode < 0.5 ? coordColour(vKernelPos)
-            : (uFeatMode < 1.5 ? featureColour(vFeat)
-                               : bothColour(vKernelPos, normalize(vFeatNormal)));
-    diffuseColor.rgb = mix(diffuseColor.rgb, fc, uFeatMix);
-  }` : '';
-
   const haloColour = kernel ? `
   {
     float kd = distance(vKernelPos, uKernelCentre) / max(uKernelRadius, 1e-4);
@@ -413,37 +334,16 @@ export function surfaceMaterial({
       shader.uniforms.uKernelRadius = mat.userData.uKernelRadius;
       shader.uniforms.uKernelMix = mat.userData.uKernelMix;
     }
-    if (features) {
-      for (const k of FEATURE_UNIFORMS) shader.uniforms[k] = mat.userData[k];
-    }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 attribute float aAo;
-varying float vAo;\nvarying vec3 vKernelPos;${features ? `
-attribute vec3 aFeat;
-varying vec3 vFeat;
-attribute vec3 aBothPart;
-varying vec3 vBothPart;
-varying vec3 vFeatNormal;` : ''}`)
+varying float vAo;\nvarying vec3 vKernelPos;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-  vAo = aAo;\n  vKernelPos = transformed;${features ? `
-  vFeat = aFeat;
-  vBothPart = aBothPart;
-  vFeatNormal = objectNormal;` : ''}`);
+  vAo = aAo;\n  vKernelPos = transformed;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying float vAo;
-varying vec3 vKernelPos;${features ? `
-varying vec3 vFeat;
-varying vec3 vBothPart;
-varying vec3 vFeatNormal;
-uniform float uFeatMix;
-uniform float uFeatMode;
-uniform mat3 uXyzComps, uBothPos, uBothNrm;
-uniform vec3 uXyzMu, uXyzLo, uXyzHi;
-uniform vec3 uBothMuPos, uBothMuNrm, uBothLo, uBothHi;
-uniform float uBothWn;
-${FEATURE_COLOUR}` : ''}${kernel ? `
+varying vec3 vKernelPos;${kernel ? `
 uniform vec3 uKernelCentre;
 uniform float uKernelRadius;
 uniform float uKernelMix;
@@ -461,7 +361,7 @@ ${MATCAP_LOOKUP}`)
       )
       .replace(
         '#include <color_fragment>',
-        `#include <color_fragment>${featureBlock}${haloColour}
+        `#include <color_fragment>${haloColour}
   diffuseColor.rgb *= (1.0 - ${AO_MIX.toFixed(3)} + ${AO_MIX.toFixed(3)} * vAo);`,
       );
     if (kernel) {
@@ -476,7 +376,7 @@ ${MATCAP_LOOKUP}`)
   // Distinct key, or three reuses another material's compiled program -- and
   // the two variants here differ, so the key has to say which one this is.
   mat.customProgramCacheKey = () =>
-    `miccai-ao-matcap${kernel ? '-kernel' : ''}${features ? '-feat' : ''}`;
+    `miccai-ao-matcap${kernel ? '-kernel' : ''}`;
 
   // MeshStandardMaterial had one, and callers still write to it.
   mat.emissive = new THREE.Color(0x000000);
@@ -492,18 +392,6 @@ ${MATCAP_LOOKUP}`)
     mat.userData.uKernelCentre = { value: new THREE.Vector3() };
     mat.userData.uKernelRadius = { value: 10.0 };
     mat.userData.uKernelMix = { value: 0.0 };
-  }
-  if (features) {
-    mat.userData.uFeatMix = { value: 0.0 };
-    mat.userData.uFeatMode = { value: 1.0 };
-    mat.userData.uXyzComps = { value: new THREE.Matrix3() };
-    mat.userData.uBothPos = { value: new THREE.Matrix3() };
-    mat.userData.uBothNrm = { value: new THREE.Matrix3() };
-    for (const k of ['uXyzMu', 'uXyzLo', 'uXyzHi',
-                     'uBothMuPos', 'uBothMuNrm', 'uBothLo', 'uBothHi']) {
-      mat.userData[k] = { value: new THREE.Vector3() };
-    }
-    mat.userData.uBothWn = { value: 1.0 };
   }
   return mat;
 }

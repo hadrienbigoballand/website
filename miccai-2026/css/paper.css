@@ -580,10 +580,8 @@ h3.first {
   opacity: 1;
 }
 
-/* The colouring and the spine toggle, as icons in the chrome. A phone only:
-   see the phone block. */
-#colour-btn,
-#colour-menu,
+/* The spine toggle, as an icon in the chrome. A phone only: see the phone
+   block. */
 #spine-btn {
   display: none;
 }
@@ -1167,15 +1165,6 @@ body.night .logos img {
   font-size: 14px;
 }
 
-/* The placeholders have no registration run behind them and so no features;
-   the button says so by going quiet rather than by disappearing, which would
-   make the row jump every time the spine selector moved. */
-.viewer-controls .linkish:disabled {
-  color: var(--dim);
-  cursor: default;
-  text-decoration-color: transparent;
-}
-
 /* The radius only means something while the halo is on screen, so it is empty
    until then rather than showing a number for something invisible. */
 #kernel-radius {
@@ -1193,7 +1182,7 @@ body.night .logos img {
   text-align: left;
 }
 
-/* Sixteen thumbnails of the vertebra itself, drawn live. */
+/* Sixteen thumbnails of the figure itself, drawn live. */
 .filmstrip {
   grid-area: ticks;
   display: flex;
@@ -1228,6 +1217,12 @@ body.night .logos img {
 
 .filmstrip[data-stale="true"] .frame {
   opacity: .35;
+}
+
+/* A pair of lungs has a gap of its own down the middle: the thumbnails stand
+   further apart than that, or the row reads as single lungs. */
+#lungs-ticks {
+  gap: clamp(10px, 1.7vw, 26px);
 }
 
 /* Two renders of the same step, bone and red, swapped without re-rendering. */
@@ -1414,51 +1409,6 @@ table.metrics tr.ours td:first-child {
   text-align: left;
 }
 
-/* ----------------------------------------------------------------- lungs -- */
-
-.slider-row {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin: 18px auto 0;
-  width: min(560px, 100%);
-}
-
-.slider-row label {
-  font-size: 10px;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-  color: var(--dim);
-}
-
-#lungs-slider {
-  flex: 1 1 auto;
-  -webkit-appearance: none;
-  appearance: none;
-  height: 2px;
-  background: var(--hair);
-  outline: none;
-}
-
-#lungs-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--strong);
-  cursor: ew-resize;
-}
-
-#lungs-slider::-moz-range-thumb {
-  width: 13px;
-  height: 13px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--strong);
-  cursor: ew-resize;
-}
-
 /* ------------------------------------------------------------------ cite -- */
 
 .cite-grid {
@@ -1641,9 +1591,7 @@ ol.refs li::before {
 
   /* The steps screen as one instrument: the viewer and the spine taking all
      the height, and the strip that drives them running along the bottom edge.
-     The colour toggles are not on the screen at all here: they are the palette
-     icon in the chrome (#colour-btn), level with the back arrow. As two lines
-     of text they held a 48 px band under it for an occasional switch. */
+     The kernel toggle needs a pointer, so its row goes. */
   #steps .viewer-controls {
     display: none;
   }
@@ -1662,7 +1610,8 @@ ol.refs li::before {
      way, and once the bar folded away the 80-odd px it had covered showed up
      as a gap under the strip. With dvh the viewer above takes that room and
      the strip stays the same distance from the bottom edge in both states. */
-  #steps {
+  #steps,
+  #lungs {
     padding-bottom: calc(100lvh - 100dvh);
   }
 
@@ -1786,8 +1735,7 @@ ol.refs li::before {
 
   /* The kernel follows a POINTER. A finger has no hover, and dragging to move
      it would fight the orbit for the same gesture, so the control is offered
-     only where it can be used. Colouring by the features is a plain toggle and
-     stays. */
+     only where it can be used. */
   #kernel-toggle {
     display: none;
   }
@@ -1829,12 +1777,10 @@ ol.refs li::before {
     align-self: center;
   }
 
-  /* The palette and the spine toggle: same box and stroke as the back arrow,
-     on the same line, the spine toggle the same 14 px from its edge as the
-     arrow is from its own. Only while the steps screen is the one on show
-     (body[data-screen-steps], set in paper.js): they act on that viewer alone,
-     and anywhere else they would be buttons for something off screen. */
-  #colour-btn,
+  /* The spine toggle: same box and stroke as the back arrow, on the same
+     line, the same 14 px from its edge. Only while the steps screen is the one
+     on show (body[data-screen-steps], set in paper.js): it acts on that viewer
+     alone, and anywhere else it would be a button for something off screen. */
   #spine-btn {
     display: block;
     position: fixed;
@@ -1852,11 +1798,6 @@ ol.refs li::before {
     transition: opacity .2s, visibility 0s .2s;
   }
 
-  #colour-btn {
-    right: 56px;
-  }
-
-  body[data-screen-steps] #colour-btn,
   body[data-screen-steps] #spine-btn {
     opacity: 1;
     visibility: visible;
@@ -1899,60 +1840,5 @@ ol.refs li::before {
     transform: translateX(calc(100% + var(--gutter) + 8px));
     visibility: hidden;
     transition: transform .38s cubic-bezier(.45, 0, .55, 1), visibility 0s .38s;
-  }
-
-  #colour-menu {
-    position: fixed;
-    top: 64px;
-    right: 18px;
-    z-index: 61;
-    min-width: 200px;
-    padding: 6px 0;
-    background: var(--panel);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-    border: 1px solid var(--hair);
-    border-radius: 4px;
-  }
-
-  #colour-menu:not([hidden]) {
-    display: block;
-  }
-
-  #colour-menu button {
-    display: flex;
-    align-items: center;
-    /* Inset, so the pick's band sits inside the panel instead of touching
-       its edges. */
-    width: calc(100% - 12px);
-    margin: 0 6px;
-    /* 44 px rows: the smallest comfortable target. */
-    min-height: 44px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 3px;
-    background: none;
-    font: 14px var(--sans);
-    color: var(--fg);
-    text-align: left;
-    cursor: pointer;
-  }
-
-  /* The pick is a darker band behind its row, in the page's own ink, so it
-     reads the same in either theme. */
-  #colour-menu button[aria-checked="true"] {
-    background: color-mix(in srgb, var(--fg) 12%, transparent);
-  }
-
-  #colour-menu button:disabled {
-    color: var(--dim);
-    cursor: default;
-  }
-
-  #colour-menu .note {
-    margin: 4px 16px 6px;
-    font: 11px/1.4 var(--mono);
-    letter-spacing: .02em;
-    color: var(--dim);
   }
 }

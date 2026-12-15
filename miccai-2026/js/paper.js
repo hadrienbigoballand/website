@@ -277,97 +277,12 @@ function buildCite() {
 
 /* -------------------------------------------------------------- timeline -- */
 
-function buildTimeline(manifest, viewer) {
-  const stripEl = document.getElementById('timeline-ticks');
-  const playBtn = document.getElementById('timeline-play');
-
-  /* The kernel halo. Off by default: it is an explanation, not the subject, and
-     it repaints the bone in colours that would otherwise be read as anatomy. */
-  const kernelBtn = document.getElementById('kernel-toggle');
-  const kernelOut = document.getElementById('kernel-radius');
-  let kernelOn = false;
-  const showRadius = () => {
-    kernelOut.textContent = kernelOn ? `r = ${viewer.kernelRadius.toFixed(2)} mm` : '';
-  };
-  /* The FPFH colouring of video 1, source and target laid side by side. Only
-     the real label carries the colours, so the button disables itself on the
-     placeholders rather than doing nothing when pressed. */
-  const featBtn = document.getElementById('feature-toggle');
-  let featOn = false;
-  let colour = null;   // the phone's palette menu, wired below
-
-  const setKernel = (on) => {
-    kernelOn = on;
-    viewer.setKernelVisible(on);
-    kernelBtn.textContent = on
-      ? 'Hide the kernel under the mouse pointer'
-      : 'Show the kernel under the mouse pointer';
-    kernelBtn.setAttribute('aria-pressed', String(on));
-    showRadius();
-  };
-  const modeBtn = document.getElementById('feature-mode');
-  const showMode = () => {
-    if (!modeBtn) return;
-    modeBtn.hidden = !featOn;
-    modeBtn.textContent = featOn ? `by ${viewer.featureMode}` : '';
-  };
-  const setFeatures = (on) => {
-    featOn = on;
-    viewer.setFeatureView(on);
-    featBtn.textContent = on ? 'Back to the registration' : 'Colour by the features';
-    featBtn.setAttribute('aria-pressed', String(on));
-    showMode();
-    colour?.sync();
-  };
-  if (modeBtn) {
-    // Video 1's own order, and its own argument: coordinates match what is
-    // near, FPFH what is shaped alike, and only the two together behave.
-    modeBtn.addEventListener('click', () => { viewer.cycleFeatureMode(); showMode(); });
-  }
-
-  if (kernelBtn) {
-    kernelBtn.addEventListener('click', () => {
-      // Mutually exclusive: both repaint the same surface, and read together
-      // neither says anything.
-      if (!kernelOn && featOn) setFeatures(false);
-      setKernel(!kernelOn);
-    });
-  }
-  if (featBtn) {
-    featBtn.addEventListener('click', () => {
-      if (!featOn && kernelOn) setKernel(false);
-      setFeatures(!featOn);
-    });
-  }
-
-  colour = wireColourMenu({
-    isOn: () => featOn,
-    // From the menu: off, or on in mode `i`. Through setFeatures so the text
-    // toggles of the wide layout stay in step if the window is turned.
-    pick: (i) => {
-      if (i < 0) { if (featOn) setFeatures(false); return; }
-      viewer.setFeatureMode?.(i);
-      if (!featOn) {
-        if (kernelOn) setKernel(false);
-        setFeatures(true);
-      } else {
-        showMode();
-      }
-    },
-    modeIndex: () => viewer.featureModeIndex ?? 2,
-    canFeature: () => viewer.hasFeatures,
-  });
-
-  /** Called when a vertebra finishes loading: the placeholders have no run
-   *  behind them and so no features to show. */
-  function syncFeatureAvailability() {
-    colour?.sync();
-    if (!featBtn) return;
-    const can = viewer.hasFeatures;
-    featBtn.disabled = !can;
-    featBtn.title = can ? '' : 'Only the fully registered vertebra carries these';
-    if (!can && featOn) setFeatures(false);
-  }
+/* Play and the strip of thumbnails, for any viewer with a position in
+ * [0, nSteps]: the vertebra and the lungs. `painter` draws the thumbnails;
+ * without one the strip draws the vertebra (filmstrip.js). `valueNow` maps a
+ * position to the slider's aria value. */
+function buildTimeline({ stripEl, playBtn, viewer, titles, painter, valueNow = Math.round }) {
+  const nSteps = titles.length;
 
   // On a phone the strip is a scroller, and its scroll position IS the step:
   // see wireScrollScrub() below. With a mouse it is scrubbed by pointer.
@@ -380,11 +295,12 @@ function buildTimeline(manifest, viewer) {
 
   const strip = createFilmstrip({
     container: stripEl,
-    manifest,
+    titles,
     viewer,
+    createPainter: painter,
     onSeek: (step) => (scrolling() ? scrub.scrollToStep(step) : viewer.goTo(step)),
   });
-  if (strip) scrub = wireScrollScrub(stripEl, manifest, viewer, phoneMQ);
+  if (strip) scrub = wireScrollScrub(stripEl, nSteps, viewer, phoneMQ);
 
   /* ----------------------------------------------------------- scrubbing -- */
 
@@ -422,8 +338,7 @@ function buildTimeline(manifest, viewer) {
 
   function render(pos) {
     strip?.render(pos);
-    showRadius();
-    stripEl.setAttribute('aria-valuenow', String(Math.round(pos)));
+    stripEl.setAttribute('aria-valuenow', String(valueNow(pos)));
   }
 
   function setPlaying(on) {
@@ -431,83 +346,35 @@ function buildTimeline(manifest, viewer) {
     playBtn.setAttribute('aria-label', on ? 'Pause' : 'Play the registration');
   }
 
-  /** A new vertebra starts at its rest pose, so the strip goes back to it. */
-  function onVertebraLoaded() {
-    syncFeatureAvailability();
+  /** What was just loaded starts at its rest pose, so the strip goes back. */
+  function onLoaded() {
+    strip?.redraw();
     if (scrolling()) scrub.scrollToStep(0, true);
   }
 
-  syncFeatureAvailability();
-  return { render, setPlaying, strip, onVertebraLoaded };
+  return { render, setPlaying, strip, onLoaded };
 }
 
-/* The colouring on a phone: a palette icon level with the back arrow, and a
- * menu of the four ways to colour the bone -- the registration itself, or the
- * features by coordinates, FPFH or both. One pick replaces the toggle and the
- * mode cycler of the wide layout, which needed two taps to reach the third
- * mode and two lines of screen to say so.
- *
- * The icon only shows while the steps screen is the one in view: it acts on
- * that viewer alone. "In view" is the screen spanning the middle of the
- * window, which the snap makes true of exactly one screen at a time.
- */
-function wireColourMenu({ isOn, pick, modeIndex, canFeature }) {
-  const btn = document.getElementById('colour-btn');
-  const menu = document.getElementById('colour-menu');
-  const screen = document.getElementById('steps');
-  if (!btn || !menu || !screen) return null;
-  const items = [...menu.querySelectorAll('[data-mode]')];
-  const note = menu.querySelector('.note');
-
-  function sync() {
-    const on = isOn();
-    const current = on ? modeIndex() : -1;
-    const can = canFeature();
-    btn.dataset.on = String(on);
-    items.forEach((it) => {
-      const m = Number(it.dataset.mode);
-      it.setAttribute('aria-checked', String(m === current));
-      it.disabled = m >= 0 && !can;
-    });
-    if (note) note.hidden = can;
-  }
-
-  const isOpen = () => !menu.hidden;
-  function open() {
-    sync();
-    menu.hidden = false;
-    btn.setAttribute('aria-expanded', 'true');
-  }
-  function close() {
-    if (!isOpen()) return;
-    menu.hidden = true;
-    btn.setAttribute('aria-expanded', 'false');
-  }
-
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (isOpen()) close(); else open();
+/* The kernel halo. Off by default: it is an explanation, not the subject, and
+   it repaints the bone in colours that would otherwise be read as anatomy.
+   Returns what refreshes the radius beside it, called on every move. */
+function wireKernelToggle(viewer) {
+  const btn = document.getElementById('kernel-toggle');
+  const out = document.getElementById('kernel-radius');
+  let on = false;
+  const showRadius = () => {
+    out.textContent = on ? `r = ${viewer.kernelRadius.toFixed(2)} mm` : '';
+  };
+  btn.addEventListener('click', () => {
+    on = !on;
+    viewer.setKernelVisible(on);
+    btn.textContent = on
+      ? 'Hide the kernel under the mouse pointer'
+      : 'Show the kernel under the mouse pointer';
+    btn.setAttribute('aria-pressed', String(on));
+    showRadius();
   });
-  items.forEach((it) => it.addEventListener('click', () => {
-    if (it.disabled) return;
-    pick(Number(it.dataset.mode));
-    sync();
-    close();
-  }));
-  // Pointerdown, not click: a tap on the 3D stage is taken by its own touch
-  // handling and never becomes a click, and the menu has to close all the same.
-  document.addEventListener('pointerdown', (e) => {
-    if (isOpen() && !menu.contains(e.target) && !btn.contains(e.target)) close();
-  });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
-
-  new IntersectionObserver(([e]) => {
-    if (e.isIntersecting) document.body.dataset.screenSteps = '';
-    else { delete document.body.dataset.screenSteps; close(); }
-  }, { rootMargin: '-50% 0px -50% 0px' }).observe(screen);
-
-  sync();
-  return { sync };
+  return showRadius;
 }
 
 /* The spine toggle, on a phone: the selector takes a third of an already
@@ -515,6 +382,10 @@ function wireColourMenu({ isOn, pick, modeIndex, canFeature }) {
  * default -- it is how the other twenty-three are reached -- and not
  * remembered, so every visit starts with it there. The layout itself is in
  * the sheet (body[data-spine-hidden]); the viewer reframes on its own resize.
+ *
+ * The icon only shows while the steps screen is the one in view: it acts on
+ * that viewer alone. "In view" is the screen spanning the middle of the
+ * window, which the snap makes true of exactly one screen at a time.
  */
 function wireSpineToggle(viewer) {
   const btn = document.getElementById('spine-btn');
@@ -547,6 +418,11 @@ function wireSpineToggle(viewer) {
   // gesture to animate: the inset just follows.
   new ResizeObserver(() => sync(false)).observe(stageEl);
   sync(false);
+
+  new IntersectionObserver(([e]) => {
+    if (e.isIntersecting) document.body.dataset.screenSteps = '';
+    else delete document.body.dataset.screenSteps;
+  }, { rootMargin: '-50% 0px -50% 0px' }).observe(document.getElementById('steps'));
 }
 
 /* The strip as a dial, on a phone.
@@ -568,7 +444,7 @@ function wireSpineToggle(viewer) {
  * the vertebra there), the arrow keys and a new load; and current(), the step
  * under the caret.
  */
-function wireScrollScrub(stripEl, manifest, viewer, phoneMQ) {
+function wireScrollScrub(stripEl, nSteps, viewer, phoneMQ) {
   // Always in the strip, shown by the phone block of the sheet only.
   const rest = document.createElement('span');
   rest.className = 'frame-rest';
@@ -615,7 +491,7 @@ function wireScrollScrub(stripEl, manifest, viewer, phoneMQ) {
     }
     // A resting strip is on a whole step; what is left is layout rounding.
     const whole = Math.round(s);
-    return Math.min(manifest.nSteps, Math.abs(s - whole) < 0.04 ? whole : s);
+    return Math.min(nSteps, Math.abs(s - whole) < 0.04 ? whole : s);
   }
 
   // One tick each time a step crosses the caret, like a picker wheel.
@@ -653,7 +529,7 @@ function wireScrollScrub(stripEl, manifest, viewer, phoneMQ) {
   }, { passive: true });
 
   function scrollToStep(step, instant = false) {
-    const k = Math.max(0, Math.min(manifest.nSteps, Math.round(step)));
+    const k = Math.max(0, Math.min(nSteps, Math.round(step)));
     const el = slots()[k];
     if (!el) return;
     // A jump the reader did not make (a new vertebra) should not buzz.
@@ -851,19 +727,29 @@ async function boot() {
   // for reference and no longer mounted.
 
   let timeline;
+  let showRadius;
   const viewer = createVertebraViewer({
     container: document.getElementById('vertebra-stage'),
     manifest,
     ui: {
-      onLoaded() { timeline?.strip?.redraw(); timeline?.onVertebraLoaded?.(); },
-      onPosition(p) { timeline?.render(p); },
+      onLoaded() { timeline?.onLoaded(); },
+      onPosition(p) { timeline?.render(p); showRadius?.(); },
       onPlayState(on) { timeline?.setPlaying(on); },
     },
   });
 
   if (viewer) {
     window.__miccai.vertebra = viewer;
-    timeline = buildTimeline(manifest, viewer);
+    showRadius = wireKernelToggle(viewer);
+    timeline = buildTimeline({
+      stripEl: document.getElementById('timeline-ticks'),
+      playBtn: document.getElementById('timeline-play'),
+      viewer,
+      titles: manifest.steps.map((step, i) => ({
+        label: `Step ${i + 1}`,
+        title: `step ${i + 1} — mean displacement ${step.mean_u_norm.toFixed(2)} mm`,
+      })),
+    });
     window.__miccai.timeline = timeline;
 
     const byLabel = new Map(manifest.vertebrae.map((v) => [v.label, v]));
@@ -905,15 +791,35 @@ async function boot() {
   }
 
   if (manifest.lungs) {
+    // As many thumbnails as the vertebra has steps, for the same strip; here
+    // they are evenly spaced poses between the two stored ones (see lungs.js).
+    const { nSteps } = manifest;
+    const percent = (p) => Math.round((p / nSteps) * 100);
+    let lungsTimeline;
     const lungs = createLungsViewer({
       container: document.getElementById('lungs-stage'),
       lungs: manifest.lungs,
+      nSteps,
+      ui: {
+        onLoaded() { lungsTimeline?.onLoaded(); },
+        onPosition(p) { lungsTimeline?.render(p); },
+        onPlayState(on) { lungsTimeline?.setPlaying(on); },
+      },
     });
     if (lungs) {
       window.__miccai.lungs = lungs;
+      lungsTimeline = buildTimeline({
+        stripEl: document.getElementById('lungs-ticks'),
+        playBtn: document.getElementById('lungs-play'),
+        viewer: lungs,
+        painter: lungs.createPainter,
+        valueNow: percent,
+        titles: Array.from({ length: nSteps }, (_, i) => ({
+          label: `${percent(i + 1)} % of the way`,
+          title: `${percent(i + 1)} % of the way to the registered tree`,
+        })),
+      });
       lungs.load();
-      const slider = document.getElementById('lungs-slider');
-      slider.addEventListener('input', () => lungs.setBlend(slider.value / 1000));
     }
   }
 }

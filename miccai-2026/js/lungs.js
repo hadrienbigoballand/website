@@ -1,11 +1,16 @@
 /* Screen 6: the pulmonary vessel tree.  Same algorithm, different primitive --
-   curves rather than a surface.  The slider morphs source -> registered, and
-   the registered tree is coloured by its residual distance to the target, so
-   the slider shows the error rather than just the motion. */
+   curves rather than a surface -- and the same controls as the vertebra: Play
+   and a strip of thumbnails, driving a position in [0, nSteps].
 
-import { THREE, createStage, fitOrtho, srcColor, tgtColor } from './viewer-core.js';
+   Only the two ends of this registration are stored, the source tree and the
+   registered one. What is drawn between them is a straight interpolation, so
+   the strip is labelled in percent of the way, not in algorithm steps. */
+
+import { THREE, createStage, fitOrtho, srcColor, tgtColor, boneColor } from './viewer-core.js';
 import { loadBlob, view, dequantise } from './binio.js';
 
+// The vertebra's pace, so the two Play buttons feel the same.
+const STEP_SECONDS = 0.42;
 
 /**
  * Round, softened points with a depth fade.
@@ -53,7 +58,7 @@ function dotMaterial(color, { size, opacity }) {
   });
 }
 
-export function createLungsViewer({ container, lungs }) {
+export function createLungsViewer({ container, lungs, nSteps, ui }) {
   const stage = createStage(container, { onFrame, onResize, radius: 200, touch: 'direct' });
   if (!stage) return null;
 
@@ -61,8 +66,10 @@ export function createLungsViewer({ container, lungs }) {
   let lines, sourceDots, targetLines, targetDots;
   let halfW = 1;
   let halfH = 1;
-  let blend = 1;
-  let target = 1;
+  let sphere = null;         // bounds of what is drawn, for the thumbnails
+  let pos = 0;               // continuous position in [0, nSteps]
+  let goal = 0;
+  let playing = false;
 
   async function load() {
     const buffer = await loadBlob(lungs.file);
@@ -120,6 +127,7 @@ export function createLungsViewer({ container, lungs }) {
 
     apply(true);
     frame();
+    ui.onLoaded();
   }
 
   function frame() {
@@ -146,7 +154,8 @@ export function createLungsViewer({ container, lungs }) {
     stage.camera.far = d * 40;
     fitOrtho(stage.camera, container, halfW, halfH, 1.02);
 
-    const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
+    sphere = box.getBoundingSphere(new THREE.Sphere());
+    const { radius } = sphere;
     const dist = stage.camera.position.distanceTo(c);
     const pr = stage.renderer.getPixelRatio();
     [sourceDots, targetDots].forEach((p) => {
@@ -164,30 +173,119 @@ export function createLungsViewer({ container, lungs }) {
     if (livePos) fitOrtho(stage.camera, container, halfW, halfH, 1.02);
   }
 
+  /** The source carried `p` / nSteps of the way to its registered pose. */
+  function sample(p, out) {
+    const t = p / nSteps;
+    const u = 1 - t;
+    for (let i = 0, n = out.length; i < n; i++) {
+      out[i] = sourcePos[i] * u + deformedPos[i] * t;
+    }
+  }
+
   function apply(force = false) {
     if (!livePos) return;
-    const u = 1 - blend;
-    for (let i = 0, n = livePos.length; i < n; i++) {
-      livePos[i] = sourcePos[i] * u + deformedPos[i] * blend;
-    }
+    sample(pos, livePos);
     geometry.attributes.position.needsUpdate = true;
     if (force) geometry.computeBoundingSphere();
+    ui.onPosition(pos);
     stage.invalidate();
   }
 
   function onFrame(dt) {
-    if (Math.abs(target - blend) > 1e-4) {
-      blend += (target - blend) * Math.min(1, dt * 12);
+    if (!livePos) return false;
+    if (playing) {
+      pos += dt / STEP_SECONDS;
+      if (pos >= nSteps) {
+        pos = goal = nSteps;
+        playing = false;
+        ui.onPlayState(false);
+      }
       apply();
       return true;
     }
-    return false;
+    if (pos === goal) return false;
+    pos += (goal - pos) * Math.min(1, dt * 9);
+    if (Math.abs(goal - pos) < 1e-3) pos = goal;
+    apply();
+    return true;
   }
 
   return {
     stage,
     load,
-    setBlend(v) { target = Math.max(0, Math.min(1, v)); stage.invalidate(); },
+    get position() { return pos; },
+    goTo(p) {
+      goal = Math.max(0, Math.min(nSteps, p));
+      playing = false;
+      ui.onPlayState(false);
+      stage.invalidate();
+    },
+    togglePlay() {
+      if (playing) { playing = false; goal = pos; }
+      else { if (pos >= nSteps - 1e-3) pos = 0; playing = true; }
+      ui.onPlayState(playing);
+      stage.invalidate();
+    },
+    /** What the strip draws from; null until the tree is loaded. */
+    get frameData() { return sphere ? { key: sourcePos, sphere } : null; },
+    sample,
+    createPainter,
     dispose() { stage.dispose(); },
+  };
+}
+
+/* The strip's thumbnails (see createFilmstrip() in filmstrip.js): the dots
+ * alone, the 1 px lines being below what a thumbnail resolves. Nothing here is
+ * lit, so the camera simply takes the main view's orientation. */
+function createPainter({ scene, camera, renderer, viewer }) {
+  let geometry = null;
+  let dots = null;
+  let builtFor = null;
+  const back = new THREE.Vector3();
+
+  function dispose() {
+    if (!dots) return;
+    scene.remove(dots);
+    geometry.dispose();
+    dots.material.dispose();
+    dots = geometry = builtFor = null;
+  }
+
+  return {
+    lit: false,
+    begin({ key, sphere }) {
+      if (builtFor !== key) {
+        dispose();
+        builtFor = key;
+        geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(key.length), 3));
+        dots = new THREE.Points(geometry, dotMaterial(boneColor(), { size: 1.5, opacity: 0.8 }));
+        dots.frustumCulled = false;
+        scene.add(dots);
+      }
+      const { center, radius } = sphere;
+      const half = radius * 0.74;
+      const dist = radius * 6;
+      camera.quaternion.copy(viewer.stage.camera.quaternion);
+      back.set(0, 0, 1).applyQuaternion(camera.quaternion);
+      camera.position.copy(center).addScaledVector(back, dist);
+      camera.left = -half; camera.right = half;
+      camera.top = half; camera.bottom = -half;
+      camera.near = 0.01;
+      camera.far = radius * 30;
+      camera.updateProjectionMatrix();
+      const u = dots.material.uniforms;
+      u.uNear.value = dist - radius;
+      u.uFar.value = dist + radius;
+      u.uPixelRatio.value = renderer.getPixelRatio();
+    },
+    isCurrent: ({ key }) => key === builtFor,
+    pose(i) {
+      viewer.sample(i + 1, geometry.attributes.position.array);
+      geometry.attributes.position.needsUpdate = true;
+    },
+    tint(picked) { dots.material.uniforms.uColor.value = picked ? srcColor() : boneColor(); },
+    refreshTheme() {},
+    dispose,
   };
 }
