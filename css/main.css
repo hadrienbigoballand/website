@@ -4100,9 +4100,15 @@ body {
 /* Companion-page links on the MICCAI publication card. */
 .pub-links {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   margin-top: 8px;
   font-size: 13px;
+}
+
+/* On a phone the row wraps between links, never inside one. */
+.pub-links a {
+  white-space: nowrap;
 }
 
 body.night .pub-links a {
