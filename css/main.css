@@ -625,40 +625,13 @@ body.night .news-item {
   line-height: 1.55;
 }
 
-.news-badge {
-  display: inline-block;
-  margin-left: 0.5rem;
-  padding: 1px 8px 1px 7px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  vertical-align: middle;
-  border-radius: 999px;
-  color: #8A5A12;
-  background: linear-gradient(135deg, rgba(255, 215, 130, 0.35), rgba(212, 145, 55, 0.22));
-  border: 1px solid rgba(212, 160, 55, 0.55);
-  box-shadow: 0 1px 3px rgba(180, 130, 30, 0.18);
+/* The news to notice: date, text and links in one colour. */
+body.day .news-item.highlight :is(.news-date, .news-text, a) {
+  color: #8a5a12;
 }
 
-.news-badge::before {
-  content: "★";
-  margin-right: 4px;
-  font-size: 9px;
-  color: #D49137;
-  vertical-align: baseline;
-}
-
-body.night .news-badge {
-  color: #F2D177;
-  background: linear-gradient(135deg, rgba(255, 215, 130, 0.20), rgba(212, 145, 55, 0.12));
-  border-color: rgba(232, 197, 90, 0.5);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-}
-
-body.night .news-badge::before {
-  color: #F2D177;
+body.night .news-item.highlight :is(.news-date, .news-text, a) {
+  color: #f2d177;
 }
 
 /* ---------------------------------------------------------- publications -- */
