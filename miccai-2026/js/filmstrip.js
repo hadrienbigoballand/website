@@ -1,28 +1,10 @@
-/* The 16 steps as 16 thumbnails of the vertebra itself.
+/* A strip of thumbnails, one per step, drawn live rather than pre-rendered: it
+ * works for all 24 vertebrae with no extra payload, and it can follow the main
+ * view -- rotate the vertebra and the whole strip shows it from the new angle.
  *
- * Drawn live rather than pre-rendered in Blender, for three reasons: it works
- * for all 24 vertebrae with nothing to prepare, it adds no payload because the
- * states are already in memory, and it can follow the main camera -- rotate the
- * vertebra and the whole strip rotates with it, which a baked render cannot do.
- *
- * At this size the shading Blender would add is not resolvable anyway; what
- * survives a 70 px thumbnail is the silhouette and the AO gradient, and both
- * come through the same material path the big view uses.
- *
- * The camera here never moves. It is parked on the vertical selector's own
- * viewpoint, so the world-fixed key and the world-fixed HDRI stand in exactly
- * the relation to it that they do in the column -- shadow on the left, and the
- * same shading whatever angle the user is looking at. Following the main view
- * is done by turning the VERTEBRA instead, which shows the chosen angle without
- * moving anything that lights it. Rotating the camera and counter-rotating the
- * environment was the first attempt; a probe sphere showed the shading still
- * swinging by 60% across angles, so it went.
- *
- * The strip follows the big view live, frame for frame. What made that too
- * slow to do was never the 32 draws -- at this size they cost about a
- * millisecond -- but decoding the 16 states and recomputing their normals on
- * every pass. Those depend on the vertebra alone, not on the angle, so they are
- * built once per load and a redraw is then only a rotation and the draws.
+ * The camera and lights here never move: they stand on the spine selector's
+ * viewpoint, so a thumbnail is shaded exactly as a vertebra in the column is.
+ * The main view is followed by turning the VERTEBRA instead.
  *
  * The row, the redraw jobs and the gestures do not care what is drawn: that is
  * a "painter". The vertebra's is below; the lungs bring their own (lungs.js).
@@ -31,16 +13,15 @@
 import {
   THREE, createScene, loadEnvironment, surfaceMaterial, outlineMaterial,
   refreshOutlineColor, computeNormals, srcColor, boneColor, OUTLINE_FRACTION, syncMatcap,
+  WORLD_STRENGTH,
 } from './viewer-core.js';
 
-// The vertical selector's viewpoint: offset along +X, +Z up. Copied here so a
-// thumbnail is lit exactly as a vertebra in the column is.
+// The spine selector's viewpoint: offset along +X, +Z up.
 const REF_OFFSET = new THREE.Vector3(1, 0, 0);
 const REF_UP = new THREE.Vector3(0, 0, 1);
 
 const RENDER_PX = 192;   // offscreen square, downsampled into each thumbnail
 const PHONE = matchMedia('(max-width: 820px)');
-
 
 /**
  * `titles` has one entry per thumbnail. `createPainter({ scene, camera,
@@ -81,7 +62,7 @@ export function createFilmstrip({
     if (painter.lit) createScene(env).children.slice().forEach((c) => scene.add(c));
     if (env) {
       scene.environment = env;
-      scene.environmentIntensity = 1.2;
+      scene.environmentIntensity = WORLD_STRENGTH;
     }
     ready = true;
     schedule();
@@ -111,10 +92,8 @@ export function createFilmstrip({
 
   /* -------------------------------------------------------------- render -- */
 
-  /* A redraw is a job, done a few thumbnails per frame within FRAME_BUDGET_MS,
-   * not all sixteen at once: decoding a step, its normals, two renders and two
-   * GPU-to-canvas copies each, sixteen times, was a frame of 100+ ms on a
-   * phone -- the hitch felt right after picking a vertebra. A new request
+  /* A redraw is a job, done a few thumbnails per frame within FRAME_BUDGET_MS:
+   * all sixteen at once made a frame of 100+ ms on a phone. A new request
    * restarts the job from the first thumbnail. */
   const FRAME_BUDGET_MS = 6;
   let job = null;
@@ -176,10 +155,9 @@ export function createFilmstrip({
     queued = requestAnimationFrame(() => { queued = 0; draw(); });
   }
 
-  /* Held while the spine is being dragged: every vertebra crossed would
-   * otherwise rebuild the strip, sixteen thumbnails each time, for a vertebra
-   * the finger is already leaving. The thumbnails fade to say they are out of
-   * date, and the strip catches up once the finger lifts. */
+  /* Held while the spine is being dragged, or every vertebra crossed would
+   * rebuild the strip. The thumbnails fade to say they are out of date, and the
+   * strip catches up once the finger lifts. */
   let held = false;
   let pending = false;
   function hold(on) {
@@ -192,13 +170,11 @@ export function createFilmstrip({
     }
   }
 
-  /* Rotating the big vertebra rotates the strip with it -- on release, not
-   * during the drag, with a mouse as with a finger. While the pointer is down
-   * the strip holds still; it catches up the moment it lifts. (On a phone the
-   * live version also made the big view stutter: copying a WebGL canvas into a
-   * 2D one makes the GPU finish its frame first, 32 times per frame of a drag.)
+  /* Rotating the big vertebra rotates the strip with it, on release and not
+   * during the drag: copying a WebGL canvas into a 2D one makes the GPU finish
+   * its frame first, and doing that 32 times per frame stuttered on a phone.
    * The controls are damped, so the bone then coasts on a little: one more
-   * redraw once it has come to rest, not one per frame of the glide. */
+   * redraw once it has come to rest. */
   const SETTLE_MS = 120;
   const controls = viewer.stage.controls;
   let gesture = false;
@@ -211,7 +187,7 @@ export function createFilmstrip({
   controls.addEventListener('end', () => {
     if (!gesture) return;
     gesture = false;
-    schedule();                                  // on release, straight away
+    schedule();
   });
   controls.addEventListener('change', () => {
     if (gesture) return;                         // pointer down: wait for it
@@ -267,16 +243,13 @@ export function createFilmstrip({
 
 /* The vertebra, lit and outlined. */
 function createMeshPainter({ scene, camera, renderer, count, viewer }) {
-  /* ------------------------------------------------------------ geometry -- */
-
   let mesh, outline, pivot;
-  let states = [];      // { geometry, thickness } per step, built once per load
+  let states = [];      // { geometry, thickness } per step; see stateFor()
   let builtFor = null;  // the index array the states were built from
-
-  /** Decode every step of the loaded vertebra into its own static geometry.
-   *  The viewer makes a fresh index view on each load, so its identity is the
-   *  "has the vertebra changed" test. */
   let indexAttr = null;
+
+  /** Start over if the vertebra has changed. The viewer makes a fresh index
+   *  view on each load, so its identity is the test. */
   function ensureStates(data) {
     if (builtFor === data.index) return;
     dispose();
@@ -374,7 +347,6 @@ function createMeshPainter({ scene, camera, renderer, count, viewer }) {
       mesh.geometry = outline.geometry = st.geometry;
       outline.material.uniforms.uThickness.value = st.thickness;
     },
-    // Same grammar AND the same material state as the vertical selector.
     tint(picked) { mesh.material.color.copy(picked ? srcColor() : boneColor()); },
     refreshTheme() { if (outline) refreshOutlineColor(outline.material); },
     dispose,

@@ -1,4 +1,4 @@
-/* Screen 6: the pulmonary vessel tree.  Same algorithm, different primitive --
+/* The lungs screen: the pulmonary vessel tree.  Same algorithm, different primitive --
    curves rather than a surface -- and the same controls as the vertebra: Play
    and a strip of thumbnails, driving a position in [0, nSteps].
 
@@ -8,6 +8,7 @@
 
 import {
   THREE, createStage, createScene, loadEnvironment, fitOrtho, srcColor, tgtColor, boneColor,
+  WORLD_STRENGTH, CAM_TILT_DEG,
 } from './viewer-core.js';
 import { loadBlob, view, dequantise } from './binio.js';
 import { tubeSegments, tubeMesh, lightTubes } from './tubes.js';
@@ -64,7 +65,7 @@ export function createLungsViewer({ container, lungs, nSteps, ui }) {
     createScene(env).children.slice().forEach((c) => stage.scene.add(c));
     if (env) {
       stage.scene.environment = env;
-      stage.scene.environmentIntensity = 1.2;
+      stage.scene.environmentIntensity = WORLD_STRENGTH;
     }
     lightTubes(stage.renderer, stage.scene);
 
@@ -74,10 +75,8 @@ export function createLungsViewer({ container, lungs, nSteps, ui }) {
   }
 
   function frame() {
-    // Frame what is actually on screen, not the manifest box. That box is the
-    // union of six clouds -- inspiration AND expiration among them -- and those
-    // differ a lot cranio-caudally, so it is far taller than anything drawn and
-    // it shrank the figure to the middle of the canvas.
+    // Frame what is drawn, not the manifest box: that one is the union of six
+    // clouds, inspiration and expiration among them, and is far taller.
     const box = new THREE.Box3();
     const v = new THREE.Vector3();
     for (const arr of [deformedPos, targetPos]) {
@@ -90,7 +89,7 @@ export function createLungsViewer({ container, lungs, nSteps, ui }) {
     halfH = size.z / 2;
     const d = Math.max(halfW, halfH);
     stage.controls.target.copy(c);
-    const a = THREE.MathUtils.degToRad(20);
+    const a = THREE.MathUtils.degToRad(CAM_TILT_DEG);
     stage.camera.position.copy(c).add(new THREE.Vector3(0, -Math.cos(a), Math.sin(a)).multiplyScalar(d * 8));
     stage.camera.up.set(0, 0, 1);
     stage.camera.near = 0.01;
@@ -142,8 +141,9 @@ export function createLungsViewer({ container, lungs, nSteps, ui }) {
       stage.invalidate();
     },
     togglePlay() {
-      if (playing) { playing = false; goal = pos; }
-      else { if (pos >= nSteps - 1e-3) pos = 0; playing = true; }
+      if (playing) goal = pos;
+      else if (pos >= nSteps - 1e-3) pos = 0;
+      playing = !playing;
       ui.onPlayState(playing);
       stage.invalidate();
     },

@@ -39,7 +39,7 @@
   --sans: NeueHaas, Helvetica, Arial, sans-serif;
   --sans-md: NeueHaasMedium, Helvetica, Arial, sans-serif;
   --paper-font: Biolinum, "Linux Biolinum O", Optima, Candara, sans-serif;
-  --rail-w: 30px;   /* two mono digits plus air; the rail sits in this */
+  --rail-w: 30px;   /* the room the rail takes on the left */
   --gutter: clamp(20px, 5vw, 72px);
 }
 
@@ -134,16 +134,7 @@ h3.first {
   margin-top: 0;
 }
 
-.kicker {
-  font-size: 11px;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-  color: var(--dim);
-  margin-bottom: 12px;
-}
-
 .caption,
-.note,
 .affil {
   font-size: 13px;
   color: var(--dim);
@@ -154,13 +145,9 @@ h3.first {
 
 #deck {
   height: 100dvh;
-  /* The hero's loop is a full-bleed layer: it sticks out one --gutter past
-     each edge on purpose, so the subject gets the width of the page rather
-     than the width of the text column. That overhang is off-screen and
-     invisible, but it still counted towards the scroll width and bought 72 px
-     of sideways scroll on a 1512 px window. Clipped here rather than on the
-     section, which would have to become a scroll container of its own and
-     would fight the snap. */
+  /* Clips the hero's full-bleed layer, which overhangs by one --gutter on each
+     side. Here rather than on the section, which would become a scroll
+     container of its own and fight the snap. */
   overflow-x: hidden;
   overflow-y: scroll;
   scroll-snap-type: y mandatory;
@@ -186,83 +173,29 @@ h3.first {
 (max-height: 560px) {
   #deck {
     height: auto;
-    /* clip, not hidden, and only on x. `overflow: visible` gave the hero's
-       full-bleed layer -- which sticks out one gutter past each edge on
-       purpose -- a sideways scroll of its own on the phone, so the whole page
-       could be dragged off to the left. `hidden` would have fixed that and
-       broken something else: any overflow value other than visible or clip
-       makes the element a scroll container, which would have taken the
-       scrolling back off the document and brought the URL bar back. */
+    /* clip, not hidden: hidden would make #deck a scroll container again and
+       bring the URL bar back. It cuts the hero's overhang, see above. */
     overflow-x: clip;
     overflow-y: visible;
 
     scroll-snap-type: y mandatory;
   }
 
-  /* Mandatory, the same as the wide layout, and it does NOT trap a reader in a
-     long screen. The reason is a rule in the spec that is easy to miss: when a
-     snap area is LARGER than the viewport, every scroll position that keeps the
-     viewport inside that area is a valid snap position. So a screen that is
-     exactly a screenful snaps hard, and the references screen at two and a bit
-     screenfuls scrolls freely from end to end. Measured on WebKit rather than
-     assumed: a 1492 px section in a 678 px window held 1756 px exactly, while
-     the screenful-tall one pulled 120 px back to 0.
-
-     Proximity was the first answer here and it is what "the scroll is still
-     free" was: with the contents list still in it the first screen stood at
-     838 px against a 678 px window, so it was one of those over-large areas,
-     and nothing on it ever snapped at all. */
+  /* Mandatory does not trap a reader in a long screen: when a snap area is
+     LARGER than the viewport, every position that keeps the viewport inside it
+     is a valid one. Only the screens of exactly one screenful snap hard. */
   html {
     scroll-snap-type: y mandatory;
   }
 
-  /* A screen still owns a screenful. Without this the sections collapse to
-     their content -- 642 px inside an 812 px window -- and two things go at
-     once: the next screen crowds into the bottom of the one you are reading,
-     and the snapping has almost nothing to snap to.  A screen with more to say
-     than that simply grows past it.
-
-     `scroll-snap-stop: always` is inherited from the wide layout on purpose --
-     it used to be overridden to `normal` here, for fear that a screen two
-     viewports tall would turn a flick into a jump over everything below the
-     fold. The over-large-area rule already prevents that: inside such a screen
-     every position is legal, so nothing is forbidden and nothing is skipped.
-     What `normal` did instead was let one flick of a thumb travel three screens
-     and then land on whichever it happened to be nearest -- which is what
-     reads, from the other end, as the page snapping at random. */
   .screen {
-    /* svh, NOT dvh, and this is the whole of "the scroll is still buggy".
-       dvh follows the viewport as Safari collapses its URL bar, and on this
-       phone that bar is 82 px: 100dvh is 678 while it is showing and 760 once
-       it has gone. So the first real finger-scroll of the page collapsed the
-       bar, every screen grew by 82 px MID-GESTURE, every snap point below the
-       finger moved by a multiple of 82 -- up to 656 px away at the end of the
-       deck -- and the scroller re-snapped to wherever they had gone.
-
-       It never showed up in anything I measured, and that is the instructive
-       part: a programmatic scrollTo does not collapse the URL bar, so the whole
-       failure is invisible to it. svh is the small viewport -- the bar showing
-       -- and it does not move, ever. The screens keep one height for the life
-       of the page and the snap points stay where they were put.
-
-       The window oscillates. Scrolling DOWN folds the browser's bar away and
-       the window grows to 100lvh; scrolling back UP brings the bar out again
-       and it shrinks to 100svh -- 678 and 760 px on this phone. No single
-       screen height can satisfy both, and each of the two obvious ones fails
-       in its own direction: at svh a screen is shorter than the window on the
-       way down, and the top of the next one shows under it; at lvh it is
-       taller than the window on the way up, and its own last line is cut off.
-
-       So the box and the content are sized separately. The BOX is 100lvh, so
-       it fills the window at its largest and nothing of the next screen is
-       ever in view. The CONTENT is held inside the top 100svh of it, by a
-       bottom padding of exactly the difference, so it is all visible when the
-       window is at its smallest and nothing is ever cut. What moves between
-       the two states is empty space at the bottom of the current screen, which
-       is the one thing on the page that can afford to.
-
-       Neither unit MOVES with the bar -- that is what they have in common, and
-       why dvh, which does, is not used here. */
+    /* The box and its content are sized separately, because the window is
+       100svh tall while the browser's bar is showing and 100lvh once it folds
+       away. The BOX is 100lvh, so the next screen never shows under it; a
+       bottom padding of the difference keeps the CONTENT inside the top
+       100svh, so nothing is ever cut.
+       Not dvh, which follows the bar: every screen, and so every snap point,
+       would move in the middle of the gesture that folds it. */
     min-height: 100lvh;
     padding-left: var(--gutter);
     padding-block: 64px calc(100lvh - 100svh + 64px);
@@ -276,20 +209,14 @@ h3.first {
   }
 }
 
-/* The contents screen is a phone thing. On a wide window it must not exist at
-   all -- not hidden, which would take #rail down with it, but boxless:
-   `display: contents` drops the section's own box and leaves its children to
-   the deck, and #rail is position:fixed, so it is not laid out by either. The
-   result on a wide screen is byte for byte the layout that was there before. */
+/* A screen of its own on a phone only. On a wide window it is boxless rather
+   than hidden, which would take #rail, its child, down with it. */
 .contents-screen {
   display: contents;
 }
 
 /* ------------------------------------------------------------------ rail -- */
 
-/* Aligned to the page's own gutter, like everything else. It used to sit 11 px
-   from the window edge, which is 60 px from the nearest content edge and on no
-   grid at all. */
 #rail {
   position: fixed;
   left: var(--gutter);
@@ -299,36 +226,17 @@ h3.first {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
-  /* Only as wide as the numbers while folded, so it blocks nothing. */
+  /* Only as wide as the line while folded, so it blocks nothing. */
   width: 13px;
   transition: opacity .35s ease;
 }
 
-/* Wide enough to cover the words once they are out. The words are a ragged
-   column -- "Results" is half the width of "References & contact" -- so moving
-   down them at a fixed x crossed the short ones into empty space, dropped
-   #rail:hover, and folded the list under the pointer. The hover region has to
-   be one rectangle, and it belongs to the rail rather than to any word. No
-   transition on the width: it must be there the instant the pointer arrives. */
+/* Wide enough to cover the titles once they are out: they are a ragged column,
+   and moving down it across empty space would drop the hover and fold the list
+   under the pointer. No transition on the width, for the same reason. */
 #rail:hover,
 #rail[data-expanded="true"] {
   width: 200px;
-}
-
-/* On the first screen the contents are spelled out in full next to the title;
-   the dots would just repeat them. */
-/* Unfolded on the hero, folded elsewhere -- and unfolded again on hover. */
-#rail[data-expanded="true"] .t {
-  opacity: 1;
-  transform: translateY(-50%) translateX(0);
-  transition-delay: 0s;
-}
-
-/* The way back to the top is meaningless while you are already there. */
-#rail[data-expanded="true"] button.top {
-  opacity: 0;
-  pointer-events: none;
 }
 
 #rail button {
@@ -341,105 +249,12 @@ h3.first {
   font-size: 10px;
   line-height: 1;
   letter-spacing: .06em;
-  /* Colour, not opacity. Opacity on the button fades its hover label with it,
-     and it is the wrong quantity to reason about: what has to clear 3:1 is the
-     rendered colour against the page. Mixing toward --bg gives the same
-     reasoning in both themes, where a single opacity did not -- the old dots
-     rendered at 1.98:1, two thirds of what a non-text control needs. */
+  /* Mixed toward --bg rather than faded with opacity, which would take the
+     title down with it. */
   color: color-mix(in srgb, var(--fg) 58%, var(--bg));
   transition: color .2s;
 }
 
-#rail button[aria-current="true"] {
-  color: var(--fg);
-}
-
-/* The way back to the top: a mark, not a number, because it is not an entry in
-   the list. Sized and centred on the same optical axis as the two digits below
-   it, and given a little more air so it reads as standing apart from them. */
-#rail button.top {
-  margin-bottom: 5px;
-}
-
-#rail button.top .n {
-  display: block;
-  width: 5px;
-  height: 5px;
-  margin: 2px 4px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* The titles, revealed together on hovering the rail -- not one at a time on
-   hovering a number. The numbers carry the STATE, which has to be readable
-   with no interaction at all; the titles carry the CHOICE, and a list is not
-   something anyone chooses from by probing it one entry at a time. Revealing
-   all seven gives back the hero's contents list, same strings, same order,
-   same typography, so nothing is learned twice. */
-#rail button .t {
-  position: absolute;
-  /* Sans, not mono: in the hero's contents list the number is mono and the
-     title is body text, and the rail is meant to read as that list shortened,
-     not as a second convention. */
-  font-family: var(--sans);
-  left: 100%;
-  /* The 10 px that separate the word from its number are PADDING, not margin,
-     so the word's box touches the button's. As a margin it was a strip of
-     nothing: crossing it, the pointer was over neither, #rail:hover dropped,
-     and the word faded out from under the cursor on its way to being clicked.
-     The vertical padding does the same job between one word and the next --
-     8px + 14px line + 8px is the 22 px pitch, so the column is continuous. */
-  padding: 4px 8px 4px 10px;
-  top: 50%;
-  transform: translateY(-50%) translateX(-3px);
-  white-space: nowrap;
-  /* 14px, the hero contents list's own size -- not the 11px this inherited
-     from its previous life as a tooltip. The numbers already match at 10px
-     mono; matching one of the two and not the other is the same half-match as
-     numbering the list differently, and costs more than either choice taken
-     whole. */
-  font-size: 14px;
-  letter-spacing: 0;
-  /* Grey at rest, full ink under the pointer -- the behaviour the hero's own
-     contents list had, and the reason the rail is meant to read as that list. */
-  color: var(--dim);
-  background: var(--bg);
-  opacity: 0;
-  /* Deaf while folded: the words are invisible then, and an invisible click
-     target sitting over the content is worse than no target at all. */
-  pointer-events: none;
-  transition: opacity .18s, transform .18s, color .18s;
-}
-
-/* The word is part of the button, so it has only to accept the click, not
-   handle it. */
-#rail:hover .t,
-#rail[data-expanded="true"] .t {
-  pointer-events: auto;
-}
-
-#rail button:hover .t,
-#rail button[aria-current="true"] .t {
-  color: var(--fg);
-}
-
-#rail:hover .t,
-#rail[data-expanded="true"] .t,
-#rail button:focus-visible .t {
-  opacity: 1;
-  transform: translateY(-50%) translateX(0);
-}
-
-/* Staggered by a hair, so the list unrolls rather than flashing on. */
-#rail:hover button:nth-child(2) .t { transition-delay: .02s; }
-#rail:hover button:nth-child(3) .t { transition-delay: .04s; }
-#rail:hover button:nth-child(4) .t { transition-delay: .06s; }
-#rail:hover button:nth-child(5) .t { transition-delay: .08s; }
-#rail:hover button:nth-child(6) .t { transition-delay: .10s; }
-#rail:hover button:nth-child(7) .t { transition-delay: .12s; }
-
-/* Hovering the rail lifts every number out of its resting state, so the whole
-   list reads as one object being consulted rather than seven controls. */
 #rail:hover button {
   color: color-mix(in srgb, var(--fg) 78%, var(--bg));
 }
@@ -449,11 +264,9 @@ h3.first {
   color: var(--fg);
 }
 
-/* The way back to the top: a mark, not a number, because it is not an entry in
-   the list. Sized and centred on the same optical axis as the two digits below
-   it, and given a little more air so it reads as standing apart from them. */
+/* The way back to the top: a dot, standing a little apart from the line. */
 #rail button.top {
-  margin-bottom: 5px;
+  margin-bottom: 10px;
 }
 
 #rail button.top .n {
@@ -465,19 +278,15 @@ h3.first {
   background: currentColor;
 }
 
+#rail[data-expanded="true"] button.top {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* The progress line. Each entry's .n is one segment of a single 2 px line,
-   with no gap between them: the buttons are 22 px tall (the titles' pitch) and
-   the rail's gap is 0. Segments up to and including the current screen
+   with no gap between them. Segments up to and including the current screen
    (data-past, set in paper.js) are full ink, the rest a faint track. The
    button's colour drives only the segment -- the titles carry their own. */
-#rail {
-  gap: 0;
-}
-
-#rail button.top {
-  margin-bottom: 10px;
-}
-
 #rail button:not(.top) {
   display: block;
   width: 13px;
@@ -503,9 +312,55 @@ h3.first {
   color: var(--fg);
 }
 
-/* On a phone the rail is not a rail: it is the contents list, in the flow of
-   the first screen, always unfolded. Folding it would make the titles vanish
-   under the reader's own scrolling, halfway down a page that does not snap. */
+/* The titles: unfolded on the hero, and elsewhere all together on hovering the
+   rail. */
+#rail button .t {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  /* Padding, not margin, on every side: the titles touch the line and each
+     other, so the pointer never crosses a gap that would fold the list. */
+  padding: 4px 8px 4px 10px;
+  transform: translateY(-50%) translateX(-3px);
+  white-space: nowrap;
+  font-family: var(--sans);
+  font-size: 14px;
+  letter-spacing: 0;
+  color: var(--dim);
+  background: var(--bg);
+  opacity: 0;
+  /* No invisible click target over the content while folded. */
+  pointer-events: none;
+  transition: opacity .18s, transform .18s, color .18s;
+}
+
+#rail:hover .t,
+#rail[data-expanded="true"] .t {
+  pointer-events: auto;
+}
+
+#rail button:hover .t,
+#rail button[aria-current="true"] .t {
+  color: var(--fg);
+}
+
+#rail:hover .t,
+#rail[data-expanded="true"] .t,
+#rail button:focus-visible .t {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
+/* Staggered by a hair, so the list unrolls rather than flashing on. */
+#rail:hover button:nth-child(2) .t { transition-delay: .02s; }
+#rail:hover button:nth-child(3) .t { transition-delay: .04s; }
+#rail:hover button:nth-child(4) .t { transition-delay: .06s; }
+#rail:hover button:nth-child(5) .t { transition-delay: .08s; }
+#rail:hover button:nth-child(6) .t { transition-delay: .10s; }
+#rail:hover button:nth-child(7) .t { transition-delay: .12s; }
+
+/* On a phone the rail is the contents list, in the flow of its own screen and
+   always unfolded. */
 @media (max-width: 820px) {
   #rail,
   #rail[data-expanded="true"] {
@@ -533,10 +388,6 @@ h3.first {
     display: none;
   }
 
-  /* Centred, like every other screen. Aligning it with the hero's title looked
-     right written down and lands wrong: the list is six short lines, so from
-     the top it sits in the upper third with the whole screen empty beneath it,
-     and reads as having failed to arrive rather than as a page of its own. */
   .contents-screen {
     display: flex;
     justify-content: center;
@@ -547,11 +398,6 @@ h3.first {
     gap: 22px;
   }
 
-  /* Bigger here than it was in the hero's own list, and the constraint that
-     kept it small is gone with it: the two had to match in size because they
-     were the same list seen twice on one screen. This is a screen whose whole
-     job is the list, and six lines of 14 px in the top corner of it read as
-     something left over rather than something arrived at. */
   .contents-screen #rail button .t {
     font-size: 17px;
   }
@@ -563,25 +409,19 @@ h3.first {
 #back-link {
   position: fixed;
   top: 20px;
+  left: 14px;
   z-index: 60;
   background: none;
   border: 0;
   cursor: pointer;
   padding: 8px;
   line-height: 0;
-  color: var(--dim);
+  color: var(--strong);
   text-decoration: none;
   transition: color .18s;
 }
 
-#back-link {
-  left: 14px;
-  color: var(--strong);
-  opacity: 1;
-}
-
-/* The spine toggle, as an icon in the chrome. A phone only: see the phone
-   block. */
+/* The spine toggle: a phone only, see the phone block. */
 #spine-btn {
   display: none;
 }
@@ -601,10 +441,7 @@ h3.first {
   z-index: 1;
 }
 
-/* Centred on the WINDOW, not on the text column. The section carries an extra
-   --rail-w of left padding for the progress rail, so centring inside it puts
-   the row 11 px right of the middle; pulling that padding back off makes the
-   box symmetric and the centring true. */
+/* Centred on the window: takes back the section's extra --rail-w of padding. */
 #hero .logos {
   margin-left: calc(-1 * var(--rail-w));
 }
@@ -616,9 +453,7 @@ h3.first {
   align-items: start;
 }
 
-/* The contents list used to live here, duplicated from the rail. It is now the
-   rail itself, shown unfolded on this screen -- see #rail. The grid still
-   declares both columns so the title keeps the indent it had. */
+/* The first column is left empty for the unfolded rail. */
 .hero-main {
   grid-column: 2;
   grid-row: 1;
@@ -626,11 +461,7 @@ h3.first {
 
 /* ---------------------------------------------------------- hero CTAs -- */
 
-/* Pinned to the right gutter and centred on the window. Absolute against the
-   section, not a cell of .hero-grid: the grid is the title block and ends
-   where the title ends, so a cell of it could only ever be centred on three
-   lines of heading. The loop is the other absolute layer here and sits at
-   z-index 0; this goes above it. */
+/* Pinned to the right gutter and centred on the window, above the loop. */
 .hero-cta {
   position: absolute;
   right: var(--gutter);
@@ -773,49 +604,29 @@ html.pre-night body .cta-thumb-code svg {
 }
 
 .hero-video {
-  /* Starting value, and the value the shot keeps if the zoom driver in
-     paper.js never runs (no JS, reduced motion): at 1 the whole frame is on
-     screen, nothing is cropped. paper.js animates it over the loop. */
+  /* 1 keeps the whole frame on screen; paper.js animates it over the loop. */
   --hero-zoom: 1;
   position: absolute;
   /* Bleeds past the section padding on both sides, so the subject gets the
      full width of the page rather than the width of the text column. */
   left: calc(-1 * var(--gutter));
   right: calc(-1 * var(--gutter));
-  /* Starts below the title band and runs to the very bottom: the render is
-     mostly empty margin, so overlapping the logos costs nothing and buys the
-     subject a much larger scale. */
-  /* paper.js measures the title block and sets --hero-top in pixels; 18 % is
-     the no-JS fallback, chosen to clear the block on a short window. */
+  /* From below the title block, which paper.js measures, to the very bottom:
+     the render is mostly empty margin, so it can overlap the logos. */
   top: var(--hero-top, 18%);
   bottom: 0;
   z-index: 0;
   pointer-events: none;
-  /* No plate behind it: the WebM is transparent, and a tinted panel here would
-     put back exactly the rectangle the alpha channel exists to avoid. */
   overflow: hidden;
 }
 
 .hero-video video {
   width: 100%;
   height: 100%;
-  /* cover, not contain: the subject is a tall column, and the only way to give
-     it real width on the page is to let it run off the top and bottom edges.
-     --hero-zoom is the dial: 1 keeps the whole frame, higher values push the
-     column wider and further past the edges. */
-  /* contain, never cover. The box is wider than 16:9 on every real screen, so
-     cover would scale to fill the width and crop vertically — and with the
-     bottom anchored below, that crop lands entirely on the top of the frame,
-     cutting the subject's head off at zoom 1. Measured: of 1024x768, 1280x800,
-     1440x900, 1512x860, 1728x1000, 1920x1080 and 2560x1440, only the first
-     escaped it. contain cannot crop, so the zoom below is the only thing that
-     decides what leaves the frame. */
+  /* contain, never cover: the box is wider than 16:9 on nearly every screen, and
+     with the bottom anchored, cover would crop the top of the subject. */
   object-fit: contain;
-  /* Both anchors pin the bottom of the frame to the bottom of the box, which
-     is the bottom of the window. The late part of the loop — the camera pulling
-     back — puts the subject at the very bottom of the frame: centred, only 1 %
-     of it stayed on screen at 12 s; pinned, all of it does. The tall phases pay
-     almost nothing for it (the cloud goes from 50 % to 49 % visible). */
+  /* Anchored at the bottom, where the end of the loop puts the subject. */
   object-position: 50% 100%;
   transform: scale(var(--hero-zoom, 1));
   transform-origin: 50% 100%;
@@ -831,16 +642,9 @@ html.pre-night body .cta-thumb-code svg {
   flex-wrap: wrap;
 }
 
-/* Monochrome in both themes, and that is not only a matter of taste. Several
-   of these files are dark-background artwork: PRAIRIE's letters are blue
-   outlines filled with opaque WHITE, and myfit's "solutions" is white
-   throughout -- 24 % and 1 % of their opaque pixels respectively. On the
-   page's cream, and with the loop running underneath them, those fills read as
-   holes punched through the video rather than as letters. brightness(0) flattens
-   every one of them to a single ink silhouette and leaves the alpha alone, so
-   there is nothing left to punch a hole with.
-   The cost is the brand colours. The alternative is light-background versions
-   of those two files, which we do not have. */
+/* A single ink silhouette in both themes: two of these files, PRAIRIE and
+   MyFit, are dark-background artwork with opaque white fills, which read as
+   holes on the page's cream. */
 .logos img {
   height: 22px;
   width: auto;
@@ -858,8 +662,8 @@ body.night .logos img {
 @media (max-width: 820px) {
   .hero-grid {
     grid-template-columns: 1fr;
+    order: 1;
   }
-
 
   /* One column here, so there is no column 2 to sit in. */
   .hero-main {
@@ -867,40 +671,18 @@ body.night .logos img {
     grid-row: auto;
   }
 
-
-  /* The section is no longer a full viewport here, so the loop cannot be an
-     absolute layer over it: it goes back to being a block in the flow, sitting
-     between the title and the logos. */
-  #hero {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .hero-grid {
-    order: 1;
-  }
-
-  /* No margin to pin anything to here, so the pair comes back into the flow --
-     at the bottom of the screen, immediately above the logo row, and side by
-     side rather than stacked. */
+  /* In the flow, above the logo row. Only the two buttons, side by side: the
+     pictures would squeeze the loop down to a sliver. */
   .hero-cta {
     order: 3;
     position: static;
     transform: none;
     width: 100%;
-    display: flex;
     flex-direction: row;
-    gap: 26px;
-    margin: 18px 0 6px;
-  }
-
-  /* No room for the pictures beside the loop on a narrow screen: they
-     squeezed the video down to a sliver. Only the two buttons stay, side by
-     side, the same height, the pictures coming back once the window is wide. */
-  .hero-cta {
     justify-content: center;
     align-items: stretch;
     gap: 14px;
+    margin: 18px 0 6px;
   }
 
   .cta-thumb {
@@ -921,17 +703,13 @@ body.night .logos img {
     text-align: center;
   }
 
+  /* A block in the flow, between the title and the buttons. */
   .hero-video {
-    --hero-zoom: 1;
     order: 2;
     position: static;
     aspect-ratio: 16/9;
     width: 100%;
     margin-top: 24px;
-  }
-
-  .hero-video video {
-    object-fit: contain;
   }
 
   #hero .logos {
@@ -952,27 +730,6 @@ body.night .logos img {
   hyphens: auto;
   font-size: 16px;
   line-height: 1.78;
-}
-
-.claims {
-  margin-top: 36px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 22px;
-  border-top: 1px solid var(--hair);
-  padding-top: 22px;
-}
-
-.claims dt {
-  font-size: clamp(26px, 3vw, 38px);
-  line-height: 1;
-}
-
-.claims dd {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--dim);
-  line-height: 1.45;
 }
 
 /* ----------------------------------------------------------------- stage -- */
@@ -1030,41 +787,6 @@ body.night .logos img {
   color: var(--dim);
 }
 
-/* Inline definition, revealed on hover or keyboard focus. */
-.term {
-  position: relative;
-  color: var(--fg);
-  border-bottom: 1px solid currentColor;
-  cursor: help;
-}
-
-.term-def {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 9px);
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: 30ch;
-  padding: 9px 12px;
-  background: var(--panel);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--hair);
-  color: var(--fg);
-  font-size: 12px;
-  line-height: 1.45;
-  text-align: left;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity .16s;
-  z-index: 5;
-}
-
-.term:hover .term-def,
-.term:focus-visible .term-def {
-  opacity: 1;
-  visibility: visible;
-}
-
 .steps-layout {
   flex: 1 1 auto;
   display: grid;
@@ -1087,9 +809,7 @@ body.night .logos img {
   width: 100% !important;
   height: 100% !important;
   cursor: pointer;
-  /* The selector handles its own drag, so the browser must not claim the
-     gesture to scroll the page the moment a finger moves vertically -- which
-     is the one direction this control is read in. */
+  /* The selector handles its own drag: the browser must not take it to scroll. */
   touch-action: none;
 }
 
@@ -1109,9 +829,7 @@ body.night .logos img {
   transform: translate(var(--lx, 0px), var(--ly, 0px)) translateY(-50%);
   padding-left: 7px;
   opacity: 0;
-  /* It glides as well as fades: dragging down the column then carries the
-     name with it instead of teleporting it vertebra to vertebra. Short
-     enough that a plain click still feels immediate. */
+  /* It glides as well as fades, so a drag down the column carries it along. */
   transition: opacity .14s, transform .16s ease-out;
 }
 
@@ -1119,9 +837,7 @@ body.night .logos img {
   opacity: 1;
 }
 
-/* On a phone the column is the right-hand edge of the page, so a name set off
-   its right silhouette lands in the clipped gutter. Flipped to the inner side,
-   where there is room. */
+/* Flipped to the inner side where the right one would be cut off (spine.js). */
 .spine-label[data-side="left"] {
   padding-left: 0;
   padding-right: 7px;
@@ -1141,14 +857,9 @@ body.night .logos img {
   padding-top: 14px;
 }
 
-/* Sits above the strip, on the same left edge as Play, and is the same kind of
-   control: a word that swaps for its opposite. */
 .viewer-controls {
   flex: none;
-  /* Weighted towards the strip, not floating between it and the viewer: the
-     control belongs to the timeline block, so the space above it is the gap
-     and the space below it is nearly none. Sitting midway read as a third,
-     unattached element. */
+  /* The control belongs to the timeline: the gap goes above it. */
   margin-top: 34px;
   display: flex;
   align-items: baseline;
@@ -1165,8 +876,6 @@ body.night .logos img {
   font-size: 14px;
 }
 
-/* The radius only means something while the halo is on screen, so it is empty
-   until then rather than showing a number for something invisible. */
 #kernel-radius {
   font-size: 11px;
   letter-spacing: .04em;
@@ -1200,6 +909,7 @@ body.night .logos img {
   padding: 0;
   cursor: ew-resize;
   line-height: 0;
+  transition: opacity .2s;
 }
 
 .filmstrip .frame canvas {
@@ -1211,10 +921,6 @@ body.night .logos img {
 
 /* The strip while the spine is being dragged: still the last vertebra's
    steps, so faded until it catches up (filmstrip.js, hold()). */
-.filmstrip .frame {
-  transition: opacity .2s;
-}
-
 .filmstrip[data-stale="true"] .frame {
   opacity: .35;
 }
@@ -1233,16 +939,8 @@ body.night .logos img {
   opacity: 0;
 }
 
-/* Fully opaque, like the vertical selector: a CSS opacity here would fade the
-   contour too and the bone would read as washed out rather than as bone. The
-   only thing that marks a step is the red, exactly as in the column. */
-.filmstrip .frame .c-idle {
-  opacity: 1;
-}
-
-/* Hovering previews the step in red -- the same signal a click will make
-   permanent. Only where there is a real hover: iOS leaves :hover stuck on the
-   last frame tapped, which then stayed red after the strip had moved on. */
+/* Hovering previews the step in red. Only where there is a real hover: iOS
+   leaves :hover stuck on the last frame tapped. */
 .filmstrip .frame[aria-current="true"] .c-idle {
   opacity: 0;
 }
@@ -1270,14 +968,9 @@ body.night .logos img {
 
 /* --------------------------------------------------------------- metrics -- */
 
-/* NOT a centred flex box. When the table is wider than the screen,
-   justify-content:center pushes the overflow out BOTH sides and the left one
-   cannot be scrolled back to -- measured on a phone, the Method column sat at
-   x = -130 with scrollLeft already 0, unreachable. An auto inline margin
-   centres the table when it fits and resolves to zero when it does not, which
-   is exactly the wanted behaviour. */
-/* Wrapped in a positioned box so the overflow cue can be pinned to the frame
-   rather than scrolling away with the table it is describing. */
+/* The table is centred by an auto margin, not by justify-content: that would
+   push the overflow out of both sides, and the left one cannot be scrolled to.
+   .table-scroll, added by paper.js, is the frame the overflow cue is pinned to. */
 .table-scroll {
   position: relative;
 }
@@ -1290,15 +983,7 @@ body.night .logos img {
   margin-inline: auto;
 }
 
-/* What a truncated table looks like without this: a table with a short last
-   column. Nothing says the column is cut rather than narrow, and nothing says
-   anything can be done about it -- on a phone there is no scrollbar sitting
-   there to give it away either.
-
-   A fade, because a hard edge reads as the end of the table. It is painted
-   only on the side that actually has something past it -- paper.js sets
-   data-more as the box is scrolled -- so a table that fits shows nothing at
-   all, and reaching the end of a wide one is visible in the cue going out. */
+/* A fade on each side that has something past it (data-more, from paper.js). */
 .table-scroll::before,
 .table-scroll::after {
   content: "";
@@ -1327,16 +1012,9 @@ body.night .logos img {
   opacity: 1;
 }
 
-/* The fade says there is more; it does not say you can go and get it. The
-   arrow does, once, and only while the box has never been moved -- it is an
-   instruction, and an instruction that stays after it has been followed is
-   just clutter. */
+/* The arrow says the box can be dragged, until it has been. */
 .table-hint {
   position: absolute;
-  /* Inside the frame, over its own fade, rather than in the margin below it:
-     under the BibTeX that margin is where the Copy button lives, and a cue
-     that shoves a control down the page to explain a gesture has cost more
-     than it gave. */
   right: 1px;
   bottom: 2px;
   z-index: 3;
@@ -1477,24 +1155,14 @@ ol.refs li::before {
 }
 
 @media (max-width: 820px) {
-  /* minmax(0, 1fr), not 1fr: the latter is minmax(auto, 1fr), and `auto` is
-     the column's min-content width -- which a BibTeX block sets by its longest
-     unbreakable line. That is what pushed this grid 154 px past the screen and
-     cut the references off at the right. */
+  /* minmax(0, 1fr), not 1fr, whose minimum is the longest unbreakable line of
+     the BibTeX and would push the grid past the screen. */
   .cite-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  /* The BibTeX is quoted verbatim, so its lines cannot wrap. They scroll. */
-  .bibtex {
-    overflow-x: auto;
-  }
 }
 
-/* The bottom of the page, as a snap position. See the note in index.html: the
-   last screen is taller than the window, so its `start` is not the end of the
-   document, and without an area anchored here mandatory snapping refuses to
-   rest at the true bottom. Zero height, so it adds nothing to the page. */
+/* The bottom of the page, as a snap position: see the note in index.html. */
 #snap-end {
   height: 0;
   scroll-snap-align: end;
@@ -1517,43 +1185,19 @@ ol.refs li::before {
 }
 
 /* --------------------------------------------------------------- phone -- */
-/* Last in the file on purpose. These override rules declared for the wide
-   layout, and several of them -- #hero .logos, .stage, .filmstrip .frame --
-   carry exactly the same specificity as the rule they replace, so the only
-   thing that decides the winner is source order. Sitting halfway up the
-   stylesheet, they lost silently: the declarations were in the loaded sheet
-   and simply had no effect. */
+/* Last in the file on purpose: these rules have the same specificity as the
+   wide-layout ones they override, so source order decides. */
 @media (max-width: 820px) {
-  /* The logo row is centred on the WINDOW on a wide screen, which needs the
-     section's extra rail gutter pulled back off. There is no rail here, so
-     that pull put the first logo 2 px from the edge of the phone. */
+  /* No rail here, so no padding to take back. */
   #hero .logos {
     margin-left: 0;
-    /* 6 px back into the hero's budget; the row is two lines here and the air
-       above it was set for the one-line desktop row. */
     margin-top: 16px;
   }
 
-  /* The first screen is the only one with a fixed budget, and it is tighter
-     than it looks. The box is 100lvh, the content is held in the top 100svh
-     of it (see .screen above), so everything in the hero has to come out of
-     100svh - 128px -- and on a 667 px phone with Safari's bar showing that is
-     about 457 px, not 667.
-
-     Four things want a share of it: the title block, the loop, the two
-     buttons and the logo row. Three of them are intrinsic; the loop is the
-     only elastic one, so it takes the REMAINDER instead of claiming a figure
-     of its own. It used to ask for 34vh -- 227 px on that phone -- which was
-     fine until the buttons arrived and then pushed the logo row 67 px past
-     the bottom of the content box. Pinning the height and letting the loop
-     absorb the difference makes the screen fit by construction, at every
-     phone height, rather than at the ones that happened to be measured.
-
-     min-height is the floor below which the loop stops being worth looking
-     at; under it the screen does overflow, which is the honest failure. The
-     floor is what sets how big a browser chrome the screen survives: at 96 px
-     the hero still fits a bar of about 110 px, which covers Safari's 82 and
-     Chrome for iOS. */
+  /* The first screen has a fixed height, and only 100svh - 128px of it for its
+     content (see .screen above): about 457 px on a 667 px phone. The loop is
+     the only elastic part, so it takes what the title, the buttons and the
+     logos leave, down to a floor under which the screen does overflow. */
   #hero {
     height: 100lvh;
   }
@@ -1565,12 +1209,8 @@ ol.refs li::before {
     margin-top: 16px;
   }
 
-  /* The viewer had 229 x 240 px to work in, beside a 88 px spine. Give it the
-     width and a real height: this screen is a 3D view, not an illustration. */
-  /* 72 px of column is about 15 px per vertebra -- a third of a comfortable
-     target, and the one control on this screen that is aimed at rather than
-     just tapped. 104 px buys ~22 px each and still leaves the viewer the
-     larger share. */
+  /* A column of 104 px is about 22 px per vertebra: enough to aim at, and it
+     still leaves the viewer the larger share. */
   .steps-layout {
     grid-template-columns: 1fr 104px;
     gap: 10px;
@@ -1580,10 +1220,8 @@ ol.refs li::before {
     min-height: 46vh;
   }
 
-  /* Play above the strip, not beside it: sharing the row left the sixteen
-     steps 260 px between them, 16 px each -- too small to see and far too
-     small to hit. */
   .timeline {
+    position: relative;
     grid-template-columns: 1fr;
     grid-template-areas: "play" "ticks";
     row-gap: 10px;
@@ -1600,16 +1238,10 @@ ol.refs li::before {
     margin-top: 12px;
   }
 
-  /* Less air under the strip than the other screens keep: it is the bottom
-     of this one, and the difference term still clears the browser's bar. */
-  /* The 28 px under the strip are the strip's own padding (see .filmstrip),
-     not the section's: the thumb lands there as often as on the frames. */
-  /* dvh, not svh, here alone. The box stays 100lvh like every screen, so the
-     snap points never move (see .screen); what follows the browser's bar is
-     only the room inside it. With svh the strip sat at the same height either
-     way, and once the bar folded away the 80-odd px it had covered showed up
-     as a gap under the strip. With dvh the viewer above takes that room and
-     the strip stays the same distance from the bottom edge in both states. */
+  /* dvh here, not svh. The box stays 100lvh like every screen, so the snap
+     points never move (see .screen); only the room inside it follows the
+     browser's bar, which keeps the strip at the same distance from the bottom
+     edge. The air under the strip is its own padding, see .filmstrip. */
   #steps,
   #lungs {
     padding-bottom: calc(100lvh - 100dvh);
@@ -1619,10 +1251,6 @@ ol.refs li::before {
      registration follows the thumb (wireScrollScrub() in paper.js). */
   .timeline .play {
     display: none;
-  }
-
-  .timeline {
-    position: relative;
   }
 
   /* A scrolling strip of touchable frames rather than sixteen slivers. 44 px
@@ -1697,12 +1325,8 @@ ol.refs li::before {
     content: "start";
   }
 
-  /* The two touch states of a 3D stage. Idle is the page's: one finger scrolls
-     straight past. Armed is the model's: one finger turns it. The label is the
-     whole affordance -- a still render of a bone gives no hint that it is a
-     viewer at all -- so it is always present, and says what a tap will do
-     rather than naming a state. Bottom left, out of the way of the figure,
-     which is centred. */
+  /* The touch states of a 3D stage (armTouch() in viewer-core.js). A still
+     render gives no hint that it turns, so the label says what a tap will do. */
   .stage[data-touch]::after {
     position: absolute;
     left: 0;
@@ -1719,36 +1343,19 @@ ol.refs li::before {
     content: "Tap to rotate";
   }
 
-
   .stage[data-touch="armed"]::after {
     content: "Tap outside to scroll";
   }
 
-  /* Armed is a mode, and a mode that cannot be seen is a trap. An outline
-     rather than a border: it is drawn outside the box, so arming the stage
-     does not reflow the figure inside it by a pixel. */
+  /* An outline, not a border: arming the stage must not reflow the figure. */
   .stage[data-touch="armed"] {
     outline: 1px solid color-mix(in srgb, var(--fg) 22%, transparent);
     outline-offset: 4px;
     border-radius: 2px;
   }
 
-  /* The kernel follows a POINTER. A finger has no hover, and dragging to move
-     it would fight the orbit for the same gesture, so the control is offered
-     only where it can be used. */
-  #kernel-toggle {
-    display: none;
-  }
-
-  /* Written as `#rail button .t`, not `#rail .t`: the rule it has to beat is
-     `#rail button .t { opacity: 0 }`, and that extra element makes it the more
-     specific of the two -- a shorter selector here lost regardless of where it
-     sat in the file, and the contents list came out as six bare numbers. */
-  /* All three selectors, because the one that has to be beaten is
-     `#rail[data-expanded="true"] .t` -- an attribute selector, so more specific
-     than `#rail button .t` however late it sits in the file. It kept its
-     translateY(-50%), which is precisely the 9 px by which the numbers sat
-     below their titles. */
+  /* All three selectors: the attribute one is more specific than the first, and
+     has to be overridden too. */
   #rail button .t,
   #rail:hover .t,
   #rail[data-expanded="true"] .t {
@@ -1761,20 +1368,6 @@ ol.refs li::before {
     margin-left: 0;
     line-height: 1.3;
     transition: none;
-  }
-
-  /* Centred, not baseline-aligned. Baseline is the typographically correct
-     answer for a number set beside a word, and it simply did not hold here --
-     measured 7 to 8 px low whatever the line-heights. Centring two boxes of
-     known height has no such failure mode, and at 10 px against 14 px the eye
-     cannot tell the two apart. */
-  #rail button .n {
-    line-height: 1.3;
-    align-self: center;
-  }
-
-  #rail button .t {
-    align-self: center;
   }
 
   /* The spine toggle: same box and stroke as the back arrow, on the same

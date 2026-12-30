@@ -5,7 +5,7 @@
 import {
   THREE, createStage, createScene, loadEnvironment, surfaceMaterial,
   outlineMaterial, refreshOutlineColor, updateOutlineThickness, fitOrtho,
-  projectedBounds,
+  projectedBounds, WORLD_STRENGTH,
 } from './viewer-core.js';
 import { loadBlob } from './binio.js';
 import { buildAtlasGeometries, atlasCentre, regionColor } from './atlas-data.js';
@@ -27,7 +27,7 @@ export function createAtlasViewer({ container, atlas, labelEl }) {
     createScene(env).children.slice().forEach((c) => stage.scene.add(c));
     if (env) {
       stage.scene.environment = env;
-      stage.scene.environmentIntensity = 1.2;
+      stage.scene.environmentIntensity = WORLD_STRENGTH;
     }
     stage.invalidate();
   });

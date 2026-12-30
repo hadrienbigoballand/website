@@ -4,7 +4,7 @@
 import {
   THREE, createStage, createScene, loadEnvironment, surfaceMaterial,
   outlineMaterial, refreshOutlineColor, updateOutlineThickness, fitOrtho, srcColor,
-  projectedBounds, boneColor,
+  projectedBounds, boneColor, WORLD_STRENGTH,
 } from './viewer-core.js';
 import { loadBlob } from './binio.js';
 import { buildAtlasGeometries, atlasCentre } from './atlas-data.js';
@@ -13,7 +13,7 @@ import { buildAtlasGeometries, atlasCentre } from './atlas-data.js';
 const HIGHLIGHT_EASE = 13;
 
 /** ms of stillness on one vertebra before a drag loads it, when its file still
- *  has to be downloaded. One that is already in memory loads at once. */
+ *  has to be downloaded; see aim(). */
 const COMMIT_DELAY = 90;
 
 /** How far to either side of the column still counts as pointing at it. */
@@ -72,7 +72,7 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
     createScene(env).children.slice().forEach((c) => stage.scene.add(c));
     if (env) {
       stage.scene.environment = env;
-      stage.scene.environmentIntensity = 1.2;
+      stage.scene.environmentIntensity = WORLD_STRENGTH;
     }
     stage.invalidate();
   });
@@ -97,7 +97,6 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
     ordered.forEach((e, i) => { e.index = i; });
     stage.scene.add(group, outlineGroup);
     frame();
-    if (selectedLabel != null) paint();
   }
 
   /** Lateral view: superior to the left, exactly how a sagittal figure reads. */
@@ -124,45 +123,21 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
   }
 
   /**
-   * Colour is the only variable; everything stays fully opaque.
-   *
-   * Dimming the unselected with material opacity let the opaque contour shell
-   * read through the surface, which also cost proper depth sorting between
-   * overlapping vertebrae. Hover previews in red, as the filmstrip does.
-   *
-   * The blend itself is eased in onFrame rather than written here: dragging
-   * down the column then reads as one highlight travelling, which is what the
-   * horizontal filmstrip does when its morph eases between steps. Setting the
-   * colours outright made a 24-frame flicker-book of it.
-   */
-  function paint() {
-    stage.invalidate();
-  }
-
-  /**
    * Which vertebra the pointer means, in client pixels.
    *
-   * A raycast on its own answers "none" in the gap between two vertebrae, and
-   * the label then fell back to whatever was selected -- so running down the
-   * column made the name jump back and forth at every interstice. The column
-   * is read vertically, so a miss resolves to the nearest vertebra by screen
-   * height instead, provided the pointer is beside the column at all.
+   * A raycast, for precise pointing. In the gap between two vertebrae it hits
+   * nothing: that resolves to the nearest one by screen height, provided the
+   * pointer is beside the column at all.
    *
-   * `byHeight` drops the raycast entirely, and a drag uses it. Pointing is
-   * precise and should hit the bone under the cursor; dragging is a slider and
-   * has to be monotonic in position. Raycasting a drag was not: a spinous
-   * process overhangs its neighbour, so sweeping down the column returned
-   * ... T8, T7, T9 ... -- anatomically right, and read as a stutter.
-   * Height alone also keeps tracking once the pointer leaves the column, the
-   * way the horizontal filmstrip keeps scrubbing past its own ends.
+   * `byHeight` drops the raycast entirely, and a drag uses it: it is a slider
+   * and has to be monotonic in position, where a raycast stutters (T8, T7, T9)
+   * because a spinous process overhangs its neighbour. It also keeps tracking
+   * once the pointer leaves the column.
    */
   function resolveAt(clientX, clientY, { byHeight = false } = {}) {
     if (!entries.length) return null;
-    // A pointer event can land before the first render, or after the camera
-    // was reframed but before the loop next drew -- and the camera's world
-    // inverse is only refreshed by a render. Projecting against a stale one
-    // put a vertebra 2000 px off a 115 px-wide container, so every pointerdown
-    // resolved to nothing and the drag never started.
+    // Only a render refreshes the camera's world inverse, and a pointer event
+    // can land before the first one: projecting would then miss by far.
     stage.camera.updateMatrixWorld();
     const rect = container.getBoundingClientRect();
     const px = clientX - rect.left;
@@ -192,17 +167,9 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
 
   /**
    * The name sits just off the right-hand silhouette of the column, at the
-   * height of its own vertebra, so it tracks the curve of the spine rather
-   * than floating in a fixed gutter.
-   *
-   * Right, unless right does not fit. On the wide layout the column has a
-   * whole gutter beside it; on a phone it is the last thing before the edge of
-   * the page, and the page clips its own overflow, so a name set off the right
-   * silhouette can end up half a letter into nothing. Measured rather than
-   * assumed from the breakpoint: at 375 px the widest of these names clears the
-   * edge by about six pixels, which is inside the margin of error of a font
-   * that has not finished loading, and at 320 px it does not clear it at all.
-   * So it is placed, measured once, and flipped only if it actually crossed.
+   * height of its own vertebra, so it tracks the curve of the spine. On a phone
+   * the column is the last thing before the edge of the page, so the name is
+   * measured, and flipped to the left where it would be cut off.
    */
   function placeLabel(entry) {
     if (!labelEl) return;
@@ -220,11 +187,9 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
     labelEl.style.setProperty('--ly', `${b.cy}px`);
     labelEl.dataset.shown = 'true';
 
-    // offsetWidth and arithmetic, NOT getBoundingClientRect after the move:
-    // `left` is transitioned, so the rect right after the assignment still
-    // reports where the label is coming FROM, and the test would answer for
-    // the previous vertebra. The width is not animated, so it can be trusted;
-    // it already includes the 7 px that holds the name off the bone.
+    // offsetWidth, NOT getBoundingClientRect: the position is transitioned, so
+    // the rect still reports where the label is coming from. The width includes
+    // the 7 px that hold the name off the bone.
     labelEl.dataset.side = 'right';
     const originX = container.getBoundingClientRect().left;
     const fits = originX + b.right + labelEl.offsetWidth
@@ -233,11 +198,11 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
     labelEl.style.setProperty('--lx', `${fits ? b.right : b.left}px`);
   }
 
-  /** Screen bounds of a vertebra as it is drawn, lens included. With no lens
-   *  this is projectedBounds itself; with one, the mesh is scaled by `s` about
-   *  its centre and moved, which an orthographic camera maps to the same
-   *  scale about the centre's projection. */
   const _p = new THREE.Vector3();
+
+  /** Screen bounds of a vertebra as it is drawn, lens included. The lens scales
+   *  the mesh by `s` about its centre and moves it, which an orthographic
+   *  camera maps to the same scale about the centre's projection. */
   function drawnBounds(entry) {
     const b = projectedBounds(entry.mesh.geometry, stage.camera, container);
     if (!magApplied) return b;
@@ -253,6 +218,10 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
     return { left, right, top, bottom, cx: (left + right) / 2, cy: (top + bottom) / 2 };
   }
 
+  const _seg = new THREE.Vector3();
+  const _err = new THREE.Vector3();
+  const _hw = new THREE.Vector3();
+
   /**
    * Lay the column out under the lens. Each bone gets a size from a gaussian
    * around `focus`; each gap between two centres is stretched by the mean of
@@ -260,9 +229,6 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
    * so the column keeps its length. The chain is then bent back by whatever
    * the curve left over, so the last vertebra lands exactly where it rests.
    */
-  const _seg = new THREE.Vector3();
-  const _err = new THREE.Vector3();
-  const _hw = new THREE.Vector3();
   function applyLens() {
     const n = ordered.length;
     if (!n) return;
@@ -286,18 +252,16 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
       grown += len * (size[k] + size[k + 1]) / 2;
     }
     const norm = rest / grown;
-    const at = ordered.map(() => new THREE.Vector3());
-    at[0].copy(ordered[0].centre);
+    const centres = ordered.map(() => new THREE.Vector3());
+    centres[0].copy(ordered[0].centre);
     for (let k = 0; k < n - 1; k++) {
       _seg.subVectors(ordered[k + 1].centre, ordered[k].centre)
         .multiplyScalar((size[k] + size[k + 1]) / 2 * norm);
-      at[k + 1].copy(at[k]).add(_seg);
+      centres[k + 1].copy(centres[k]).add(_seg);
     }
-    _err.subVectors(ordered[n - 1].centre, at[n - 1]);
-    // Kept inside the canvas sideways: a swollen lumbar bone is wider than the
-    // ~90 px the column has, and its spinous process would be cut off.
-    // With a margin: flush against the edge, the contour -- drawn outwards --
-    // and the tip of a spinous process were cut off by the canvas (T2).
+    _err.subVectors(ordered[n - 1].centre, centres[n - 1]);
+    // Kept inside the canvas sideways, where a swollen lumbar bone would be cut
+    // off, with a margin for the contour, which is drawn outwards.
     const cam = stage.camera;
     const span = (cam.right - cam.left) / cam.zoom;
     const margin = span * 0.06;
@@ -310,15 +274,15 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
       // And no wider than what is left: a bone that cannot fit at full size
       // swells only as far as it can.
       const s = Math.min(size[i] * norm, Math.max(1, (yMax - yMin) / wide));
-      at[i].addScaledVector(_err, n > 1 ? i / (n - 1) : 0);
+      centres[i].addScaledVector(_err, n > 1 ? i / (n - 1) : 0);
       _hw.subVectors(bb.max, bb.min).multiplyScalar(s / 2);
       const lo = yMin + _hw.y, hi = yMax - _hw.y;
       // A bone held to the size cap above has lo == hi, give or take a
       // rounding: centred then, rather than not placed at all (L2, L3).
-      at[i].y = lo < hi ? Math.min(hi, Math.max(lo, at[i].y)) : (lo + hi) / 2;
-      // Scale about the bone's own centre, then carry that centre to at[i].
+      centres[i].y = lo < hi ? Math.min(hi, Math.max(lo, centres[i].y)) : (lo + hi) / 2;
+      // Scale about the bone's own centre, then carry that centre to centres[i].
       e.mesh.scale.setScalar(s);
-      e.mesh.position.copy(e.centre).multiplyScalar(-s).add(at[i]);
+      e.mesh.position.copy(e.centre).multiplyScalar(-s).add(centres[i]);
       e.outline.scale.copy(e.mesh.scale);
       e.outline.position.copy(e.mesh.position);
     }
@@ -352,12 +316,10 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
   function setHovered(item) {
     if (hovered === item) return;
     hovered = item;
-    // Not while dragging: the cursor is 'grabbing' for the whole gesture, and
-    // letting the hover state rewrite it made it flicker on every vertebra
-    // crossed.
+    // Not while dragging: the cursor is 'grabbing' for the whole gesture.
     if (!dragging) container.style.cursor = item ? 'pointer' : 'default';
     placeLabel(currentEntry());
-    paint();
+    stage.invalidate();
   }
 
   container.addEventListener('pointermove', (event) => {
@@ -374,9 +336,6 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
     setHovered(null);
   });
 
-  // pointerdown, not click: it is the same event for mouse, pen and touch, it
-  // arrives before any movement so a tap is never dead, and it is where a drag
-  // has to begin.
   container.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     at.x = event.clientX;
@@ -409,16 +368,12 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
   container.addEventListener('pointercancel', endDrag);
 
   /**
-   * Point at a vertebra: highlight and label move at once, and so does the
-   * big view whenever the file is already in memory (isReady) -- the page
-   * downloads them all in the background, so that is the usual case and the
-   * viewer then follows the drag vertebra by vertebra.
+   * Point at a vertebra: highlight and label move at once, and so does the big
+   * view when the file is already in memory, which is the usual case since the
+   * page prefetches them all.
    *
-   * Until a file has arrived the load waits instead. Every vertebra is its own
-   * ~1 MB file, so committing on each one crossed would fire two dozen fetches
-   * for a single sweep of the column. The delay means a slow drag loads as it
-   * goes and a fast one loads only where it stops -- and the release always
-   * commits, so nothing is ever left pointing at something it did not load.
+   * Otherwise the load waits for COMMIT_DELAY, so that one sweep of the column
+   * does not fire two dozen ~1 MB fetches. The release always commits.
    */
   function aim(entry) {
     if (!entry) return;
@@ -432,7 +387,7 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
     if (selectedLabel === label) return;
     selectedLabel = label;
     placeLabel(currentEntry());
-    paint();
+    stage.invalidate();
   }
 
   function commitNow() {
@@ -454,19 +409,9 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
       if (r && updateOutlineThickness(e.outline, stage.camera, r)) stage.invalidate();
     }
     if (pointerInside && entries.length) {
-      // A drag resolves by height here for the same reason the drag itself
-      // does: pointing is precise and should hit the bone under the cursor,
-      // dragging is a slider and has to be monotonic in position.
-      //
-      // Resolving during a drag at all is what keeps the name travelling with
-      // the pointer. currentEntry() prefers `hovered` over the selection, so
-      // leaving it stale for the length of the gesture pinned the label to
-      // whichever vertebra the drag happened to start on, while the highlight
-      // moved on without it.
-      const entry = resolveAt(at.x, at.y, dragging ? { byHeight: true } : undefined);
-      // Off the column mid-drag, keep the last one rather than blanking the
-      // label: byHeight tracks past the ends, so a null here means the pointer
-      // has gone somewhere the gesture does not care about.
+      // During a drag too: currentEntry() prefers `hovered` over the selection,
+      // so a stale one would pin the label where the drag started.
+      const entry = resolveAt(at.x, at.y, { byHeight: dragging });
       if (entry || !dragging) setHovered(entry ? entry.item : null);
     }
     if (entries.length) placeLabel(currentEntry());
@@ -494,8 +439,9 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
       if (entries.length) placeLabel(currentEntry());
     }
 
-    // The travelling highlight.  Returning true keeps the loop rendering for
-    // as long as a blend is still moving, and no longer.
+    // The highlight is eased, so that dragging reads as one highlight
+    // travelling down the column. Colour only: dimming with opacity would let
+    // the contour shell show through the surface.
     const bone = boneColor();
     const src = srcColor();
     const k = Math.min(1, dt * HIGHLIGHT_EASE);
@@ -517,7 +463,6 @@ export function createSpineSelector({ container, atlas, labelEl, onSelect, isRea
     stage,
     load,
     select,
-    get selected() { return selectedLabel; },
     refreshTheme() {
       entries.forEach((e) => refreshOutlineColor(e.outline.material));
       stage.invalidate();

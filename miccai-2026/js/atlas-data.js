@@ -28,9 +28,7 @@ export function buildAtlasGeometries(buffer, atlas) {
     const nrm = new Float32Array(item.nVerts * 3);
     computeNormals(pos, idx, nrm);
 
-    const aoU8 = view(buffer, item.buffers.ao);
-    const ao = new Float32Array(item.nVerts);
-    for (let i = 0; i < aoU8.length; i++) ao[i] = aoU8[i] / 255;
+    const ao = Float32Array.from(view(buffer, item.buffers.ao), (v) => v / 255);
 
     const g = new THREE.BufferGeometry();
     g.setIndex(new THREE.BufferAttribute(idx, 1));

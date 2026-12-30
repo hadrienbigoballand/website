@@ -1,30 +1,25 @@
-/* Screen 3: one vertebra, its 16 registration steps, and the spine selector. */
+/* The steps screen's main view: one vertebra and its 16 registration steps. */
 
 import {
   THREE, createStage, createScene, loadEnvironment, surfaceMaterial,
   outlineMaterial, refreshOutlineColor, computeNormals, srcColor, tgtColor,
-  updateOutlineThickness,
+  updateOutlineThickness, WORLD_STRENGTH, CAM_TILT_DEG,
 } from './viewer-core.js';
 import { loadBlob, view, dequantise, dequantiseLerp, lerpU8ToFloat } from './binio.js';
 
 const STEP_SECONDS = 0.42;
 
 export function createVertebraViewer({ container, manifest, ui }) {
-  // Reframing on resize is not optional: centreOn writes the orthographic
-  // bounds from the container's aspect, and without this they kept whatever
-  // aspect the vertebra happened to load at -- a wide-then-narrow window left
-  // the bone outside its own frustum and the canvas simply went black.
+  // centreOn() writes the frustum from the container's aspect, so without a
+  // refit on resize the bone ends up outside its own frame.
   const stage = createStage(container, {
     onFrame,
     radius: 40,
     onResize: () => { if (asset) centreOn(asset); },
-    // On a phone one finger turns the bone straight away; the page scrolls
-    // from the screen around the viewer, the spine and the strip.
     touch: 'direct',
   });
   if (!stage) return null;
 
-  let env = null;
   let asset = null;        // the vertebra currently loaded
   let states = [];         // Uint16Array per state
   let aoStates = [];       // Uint8Array per state
@@ -37,13 +32,11 @@ export function createVertebraViewer({ container, manifest, ui }) {
   let playing = false;
   let loadToken = 0;
 
-  loadEnvironment(stage.renderer).then((e) => {
-    env = e;
-    const lit = createScene(e);
-    lit.children.slice().forEach((c) => stage.scene.add(c));
-    if (e) {
-      stage.scene.environment = e;
-      stage.scene.environmentIntensity = 1.2;
+  loadEnvironment(stage.renderer).then((env) => {
+    createScene(env).children.slice().forEach((c) => stage.scene.add(c));
+    if (env) {
+      stage.scene.environment = env;
+      stage.scene.environmentIntensity = WORLD_STRENGTH;
     }
     stage.invalidate();
   });
@@ -89,9 +82,7 @@ export function createVertebraViewer({ container, manifest, ui }) {
     geometry.setAttribute('normal', nrmAttr);
     geometry.setAttribute('aAo', aoAttr);
 
-    mesh = new THREE.Mesh(geometry, surfaceMaterial({
-      color: srcColor(), kernel: true,
-    }));
+    mesh = new THREE.Mesh(geometry, surfaceMaterial({ color: srcColor(), kernel: true }));
     outline = new THREE.Mesh(geometry, outlineMaterial(0.1));
 
     stage.scene.add(mesh, outline);
@@ -126,9 +117,7 @@ export function createVertebraViewer({ container, manifest, ui }) {
 
     // Backfaces only, like Blender's blue cage: the target reads as an
     // envelope around the moving source instead of a film in front of it.
-    targetMesh = new THREE.Mesh(g, surfaceMaterial({
-      color: tgtColor(), opacity: 0.42,
-    }));
+    targetMesh = new THREE.Mesh(g, surfaceMaterial({ color: tgtColor(), opacity: 0.42 }));
     targetMesh.material.side = THREE.BackSide;
     targetMesh.material.depthWrite = false;
     targetMesh.renderOrder = -1;
@@ -153,14 +142,10 @@ export function createVertebraViewer({ container, manifest, ui }) {
       entry.bboxMin[1] + entry.bboxSize[1] / 2,
       entry.bboxMin[2] + entry.bboxSize[2] / 2,
     );
-    // The orthographic box is r tall and r * aspect wide, so on a portrait
-    // canvas -- a phone -- the width is the smaller of the two and the bone
-    // loses its transverse processes off both sides. Divide by the aspect when
-    // it is under 1 and the fit covers whichever dimension is tighter. On a
-    // wide canvas this is exactly the old value.
     const r = fitRadius(entry);
     stage.controls.target.copy(c);
-    const dir = new THREE.Vector3(0, Math.sin(THREE.MathUtils.degToRad(20)), Math.cos(THREE.MathUtils.degToRad(20)));
+    const tilt = THREE.MathUtils.degToRad(CAM_TILT_DEG);
+    const dir = new THREE.Vector3(0, Math.sin(tilt), Math.cos(tilt));
     stage.camera.position.copy(c).addScaledVector(dir, r * 8);
     stage.camera.near = 0.01;
     stage.camera.far = r * 40;
@@ -169,15 +154,13 @@ export function createVertebraViewer({ container, manifest, ui }) {
     stage.controls.update();
   }
 
-  /* The right inset: a strip of the canvas, in CSS pixels, that something
-   * else is drawn over -- on a phone the spine selector lies on top of the
-   * stage's right edge. The bone is fitted to, and centred in, what is left.
+  /* The right inset: a strip of the canvas, in CSS pixels, that something else
+   * is drawn over -- on a phone, the spine selector. The bone is fitted to, and
+   * centred in, what is left.
    *
-   * It is a property of the camera rather than of the layout so that it can
-   * move: hiding the spine eases the inset to zero and the bone grows into
-   * the freed width frame by frame. Doing the same by resizing the canvas
-   * reallocated the drawing buffer on every frame of the transition, and
-   * that is what stuttered. */
+   * A property of the camera, not of the layout, so that it can be animated:
+   * resizing the canvas instead reallocates its drawing buffer on every frame
+   * of the transition, which stutters. */
   let inset = 0;
   let insetFrom = 0, insetTo = 0, insetT = 1;
   const INSET_MOVE_S = 0.38;
@@ -188,7 +171,8 @@ export function createVertebraViewer({ container, manifest, ui }) {
     return w / (container.clientHeight || 1);
   }
 
-  /** Half-height of the view that holds the whole bone. */
+  /** Half-height of the view that holds the whole bone. On a portrait canvas
+   *  the width is the tighter side, hence the division by the aspect. */
   function fitRadius(entry) {
     return Math.max(...entry.bboxSize) * 0.62 / Math.min(1, freeAspect());
   }
@@ -224,10 +208,9 @@ export function createVertebraViewer({ container, manifest, ui }) {
   let kernelMix = 0;          // eased, so the halo does not pop on and off
   let kernelHit = false;
 
-  /** r for the step the timeline is sitting on. Piecewise constant on purpose:
-   *  the real run holds one radius for four iterations and then drops to the
-   *  next scale, so the halo should jump where the scale jumps. Interpolating
-   *  would draw radii the algorithm never used. */
+  /** Piecewise constant on purpose: the real run holds one radius for four
+   *  iterations, then drops to the next scale. Interpolating would draw radii
+   *  the algorithm never used. */
   function kernelRadiusAt(p) {
     const steps = manifest.steps;
     if (!steps || !steps.length) return 10;
@@ -293,9 +276,8 @@ export function createVertebraViewer({ container, manifest, ui }) {
     geometry.attributes.position.needsUpdate = true;
     geometry.attributes.normal.needsUpdate = true;
     geometry.attributes.aAo.needsUpdate = true;
-    // The raycast tests the bounding sphere before it tests any triangle, so a
-    // sphere left over from the rest pose makes the halo drop out at the edges
-    // once the mesh has moved. Cheap enough at 10 k vertices to just redo it.
+    // The raycast tests this sphere first: one left over from the rest pose
+    // makes the halo drop out at the edges once the mesh has moved.
     if (force || kernelOn) geometry.computeBoundingSphere();
     ui.onPosition(pos);
     stage.invalidate();
@@ -335,7 +317,7 @@ export function createVertebraViewer({ container, manifest, ui }) {
     if (playing) {
       pos += dt / STEP_SECONDS;
       if (pos >= manifest.nSteps) {
-        pos = manifest.nSteps;
+        pos = goal = manifest.nSteps;
         playing = false;
         ui.onPlayState(false);
       }
@@ -359,7 +341,6 @@ export function createVertebraViewer({ container, manifest, ui }) {
   return {
     stage,
     load,
-    get asset() { return asset; },
     get position() { return pos; },
     /** Geometry the filmstrip needs to draw the same mesh at another size. */
     get frameData() {
@@ -374,12 +355,12 @@ export function createVertebraViewer({ container, manifest, ui }) {
     },
     goTo(p) { goal = Math.max(0, Math.min(manifest.nSteps, p)); playing = false; ui.onPlayState(false); },
     togglePlay() {
-      if (playing) { playing = false; }
-      else { if (pos >= manifest.nSteps - 1e-3) { pos = 0; } playing = true; }
+      if (playing) goal = pos;
+      else if (pos >= manifest.nSteps - 1e-3) pos = 0;
+      playing = !playing;
       ui.onPlayState(playing);
       stage.invalidate();
     },
-    setTargetVisible(v) { if (targetMesh) { targetMesh.visible = v; stage.invalidate(); } },
     setKernelVisible(v) {
       kernelOn = v;
       if (!v) pointerInside = false;

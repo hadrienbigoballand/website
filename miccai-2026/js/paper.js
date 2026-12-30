@@ -1,10 +1,11 @@
 /* Page controller: chrome, contents, the results table, and the WebGL stages. */
 
 import { loadManifest, loadBlob } from './binio.js';
-// As a namespace, not by name: only paper.js carries a ?v= cache buster, so for
-// a few minutes after a deploy a browser can pair this file with the binio.js
-// it cached earlier. A named import the old copy lacks is a SyntaxError that
-// takes the whole page down; a missing property is only "not ready yet".
+// isLoaded through a namespace, not by name: only paper.js carries a ?v= cache
+// buster, so for a few minutes after a deploy a browser can pair this file with
+// the binio.js it cached earlier. A named import the old copy lacks is a
+// SyntaxError that takes the whole page down; a missing property is only "not
+// ready yet". The same goes for any new export of the other modules.
 import * as binio from './binio.js';
 import { createVertebraViewer } from './vertebra.js';
 import { createSpineSelector } from './spine.js';
@@ -32,48 +33,29 @@ window.addEventListener('storage', (e) => {
 
 /* ------------------------------------------------------------ contents -- */
 
-// Not `.screen` flat: the contents screen is one on a phone and no box at all
-// on a wide window, and either way it is the LIST, not an entry in it. Leaving
-// it in would have numbered it 01 and pushed every other number one out of step
-// with the hero's, which is the one thing this numbering was aligned to avoid.
+// The contents screen holds the list; it is not an entry in it.
 const screens = [...document.querySelectorAll('.screen:not(.contents-screen)')];
 const rail = document.getElementById('rail');
-// A plain dot above the line: back to the first screen. It is deliberately
-// NOT numbered. The hero is not an entry in this list -- neither here nor in
-// its own contents list, which does not name the screen you are standing on --
-// and giving it an 01 would push every other number one step out of step with
-// the hero's, which is the half-match this numbering was aligned to avoid.
+// A plain dot above the line: back to the first screen, which has no entry of
+// its own in the list.
 const topDot = document.createElement('button');
 topDot.className = 'top';
-topDot.innerHTML = '<span class="n"></span>'
-  + `<span class="t">${screens[0].dataset.title || 'Top'}</span>`;
+topDot.innerHTML = `<span class="n"></span><span class="t">${screens[0].dataset.title || 'Top'}</span>`;
 topDot.setAttribute('aria-label', 'Back to the first screen');
 topDot.addEventListener('click', () => screens[0].scrollIntoView({ behavior: 'smooth' }));
 rail.appendChild(topDot);
 
-const dots = [];
-
-screens.forEach((section, i) => {
+// On a wide window the empty .n is one segment of a thin vertical line, filled
+// down to the screen you are on; hovering the rail spells the titles out beside
+// it. On a phone the list is just the titles.
+const dots = screens.slice(1).map((section) => {
   const title = section.dataset.title || section.id;
-
-  // The hero is not in either list, and for the same reason in both: its own
-  // contents list does not name the screen you are standing on, and the rail is
-  // hidden while you are standing on it. Skipping it here is also what keeps
-  // the two numberings identical -- listing it would have made the rail say
-  // "02 Method" against the hero's "01 Method", which is precisely the kind of
-  // half-match that costs more than either choice alone.
-  if (i === 0) return;
-
-  // No number. On a wide window the empty .n is one segment of a thin vertical
-  // line, filled down to the screen you are on; hovering the rail spells the
-  // titles out beside it. On a phone the list is just the titles.
   const dot = document.createElement('button');
-  dot.innerHTML = '<span class="n"></span>'
-    + `<span class="t">${title}</span>`;
+  dot.innerHTML = `<span class="n"></span><span class="t">${title}</span>`;
   dot.setAttribute('aria-label', title);
   dot.addEventListener('click', () => section.scrollIntoView({ behavior: 'smooth' }));
   rail.appendChild(dot);
-  dots.push(dot);
+  return dot;
 });
 
 // Dot j is screen j + 1: the hero is the plain dot above, not one of these.
@@ -86,9 +68,7 @@ const spy = new IntersectionObserver((entries) => {
       d.toggleAttribute('data-past', j <= i - 1);
     });
     topDot.setAttribute('aria-current', String(i === 0));
-    // On the hero the rail is the contents list, spelled out beside the title;
-    // everywhere else it is that same list folded back to its numbers. Same
-    // element, same place, so the crossing costs no movement.
+    // On the hero the rail is the contents list, spelled out beside the title.
     rail.dataset.expanded = String(i === 0);
   });
 }, { threshold: 0.5 });
@@ -110,37 +90,12 @@ document.getElementById('logos').innerHTML = LOGOS
   .map(([file, alt]) => `<img src="assets/logos/${file}.png" alt="${alt}" loading="lazy">`)
   .join('');
 
-/* The loop is framed bottom-up: the bottom of the render sits on the bottom of
-   the window, and --hero-zoom scales it from there. One fixed zoom cannot serve
-   the whole shot, because the subject changes size enormously across it — the
-   cloud spans 31 % of the frame width, the isolated column only 7 %, the camera
-   pull-back 35 %. At a zoom wide enough to give the pull-back real width, the
-   cloud loses half of itself off the top; at a zoom that keeps the cloud whole,
-   the pull-back is small.
-   So the zoom follows the clock. The keys sit just under a measured ceiling:
-   for each instant, the largest zoom that still crops nothing is
-   min(1/(1 - y0), (BW/BH)(sh/sw) / subject_width), where y0 is the top of the
-   subject in the frame — the first term is the top edge, the second the sides.
-   That ceiling is 1.04 while the cloud is on screen, 1.10 over the isolated
-   column, and only opens up (2.5, then 3.6) once the camera pull-back has
-   pushed the subject down into the bottom of the frame. The curve rises more
-   slowly than the ceiling does, which is why the peak can sit at 2.45 even
-   though the ceiling two seconds earlier is 1.3.
-   Checked by rasterising every quarter-second of the loop at 1280x800,
-   1440x900, 1512x860, 1920x1080 and 2560x1440: 100 % of the subject on screen
-   throughout, on all five. The first and last key are equal, so the seamless
-   loop stays seamless.
-   Re-derive these after any change to the Blender framing — they are tuned
-   against build_hero_atlas_birth.py's cloud margin, and a looser margin there
-   silently leaves the zoom room it no longer needs. */
-// Flat 1 throughout, and the machinery is kept only because the next change to
-// the shot may need it again. The zoom the flyover needed now lives in the
-// CAMERA, in build_hero_atlas_birth.py: the focal length is animated 20 -> 50
-// mm across that beat, with a matching shift_y to hold the bottom edge. That
-// is the same crop this curve was doing, except the pixels are rendered.
-// Measured on a 1512x860 retina screen: done here the peak magnified the
-// source 3.1x even from a full 1920x1080 render; done in the camera, 1.0x.
-// Nothing on the page is scaled any more, at any point in the loop.
+/* The zoom of the loop over its duration, as [seconds, zoom] keys, scaled from
+   the bottom of the frame (--hero-zoom in the sheet). The first and last key
+   must be equal for the loop to stay seamless.
+   Flat at 1: the zoom the flyover needs now lives in the camera, in
+   build_hero_atlas_birth.py, where the pixels are rendered instead of
+   magnified. The machinery is kept for the next change to the shot. */
 const HERO_ZOOM_KEYS = [
   [0.0, 1.00],
   [15.0, 1.00],
@@ -158,14 +113,9 @@ function heroZoomAt(t) {
   return HERO_ZOOM_KEYS[HERO_ZOOM_KEYS.length - 1][1];
 }
 
-/* Where the loop starts, vertically. This has to clear the title block, and
-   that block is a PIXEL height — two or three lines of a clamped font plus the
-   authors and the affiliation — not a fraction of the window. A constant 10 %
-   was right at 768 px tall and put the cloud 44 px over the affiliation line at
-   860 px, once the Blender framing was tightened and the subject grew to fill
-   95 % of the frame. It is measured instead, off .hero-main rather than off the
-   whole grid: the contents list in the left column is taller, but it sits far
-   to the side of a centred subject and does not need clearing. */
+/* Where the loop starts, vertically: just under the title block. Measured,
+   because that block is a height in pixels -- a few lines of a clamped font --
+   and not a fraction of the window. */
 (function placeHeroTop() {
   const stage = document.getElementById('hero-stage');
   const main = document.querySelector('#hero .hero-main');
@@ -186,8 +136,6 @@ function heroZoomAt(t) {
   const video = stage?.querySelector('video');
   if (!stage || !video) return;
 
-  // Reduced motion: the loop is already a moving image, and a zoom on top of it
-  // is exactly the kind of motion that rule exists to stop. Hold it at 1.
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
   // The mobile fallback puts the loop back in the flow at zoom 1, uncropped.
@@ -286,9 +234,7 @@ function buildTimeline({ stripEl, playBtn, viewer, titles, painter, valueNow = M
 
   // On a phone the strip is a scroller, and its scroll position IS the step:
   // see wireScrollScrub() below. With a mouse it is scrubbed by pointer.
-  // Asked live, never cached: the layout follows the same query in the sheet,
-  // and a phone turned to landscape is wider than 820 px, so the two modes have
-  // to swap with the CSS or the strip goes dead in whichever one it missed.
+  // Asked live, never cached: a phone turned to landscape changes mode.
   const phoneMQ = matchMedia('(max-width: 820px)');
   let scrub = null;
   const scrolling = () => !!scrub && phoneMQ.matches;
@@ -453,17 +399,14 @@ function wireScrollScrub(stripEl, nSteps, viewer, phoneMQ) {
 
   // Slot k is step k: slot 0 the rest pose, slot i + 1 the frame of step i + 1.
   const slots = () => [rest, ...stripEl.querySelectorAll('.frame')];
-  // Measured from the rendered boxes, not offsetLeft: those are rounded to
-  // whole pixels while the snap lands on the fractional layout, and half a
-  // pixel of disagreement put the resting step at 5.01 -- which the strip
-  // reads as "on the way to 6" and marks the wrong frame red.
+  // From the rendered boxes, not offsetLeft, which is rounded to whole pixels
+  // while the snap lands on the fractional layout: the resting step came out at
+  // 5.01, which the strip reads as "on the way to 6".
   //
-  // Measured once and kept, in the strip's own scroll coordinates, where they
-  // do not move: reading seventeen rects on every scroll frame -- and the lens
-  // writing styles in between -- forced a layout per slot per frame, and that
-  // is what made the strip stutter under the thumb. Remeasured on resize.
-  // The lens transforms what is inside each slot, never the slot, so these
-  // are the resting layout whatever the lens is doing.
+  // Measured once and kept, in the strip's own scroll coordinates: reading
+  // seventeen rects per scroll frame, with the lens writing styles in between,
+  // forced a layout each and stuttered. The lens transforms what is inside a
+  // slot, never the slot, so these stay valid until a resize.
   let centres = null;
   const measure = () => {
     const base = stripEl.getBoundingClientRect().left - stripEl.scrollLeft;
@@ -502,10 +445,9 @@ function wireScrollScrub(stripEl, nSteps, viewer, phoneMQ) {
     if (whole !== ticked) { ticked = whole; haptic.tick(); }
   };
 
-  // iOS plays its haptic only inside a user gesture, and a scroll callback is
-  // not one -- ticking from there was silent. So on iOS the tick is taken in
-  // the touchmove itself, synchronously, while the finger is moving the
-  // strip. The momentum after a flick has no finger and so no tick.
+  // iOS plays its haptic only inside a user gesture, which a scroll callback is
+  // not: there the tick is taken in the touchmove itself. The momentum after a
+  // flick has no finger and so no tick.
   if (haptic.needsGesture) {
     stripEl.addEventListener('touchmove', () => {
       if (phoneMQ.matches) tickAt(stepAtScroll());
@@ -557,17 +499,15 @@ function wireScrollScrub(stripEl, nSteps, viewer, phoneMQ) {
  * slide apart to make room, like the Dock. It closes again once the strip has
  * come to rest.
  *
- * Transforms only. Scaling in place would make the swollen frames overlap, so
+ * Transforms only, so neither the layout, the scrolling nor the step read off
+ * it ever changes. Scaling in place would make the swollen frames overlap, so
  * each one is also pushed outwards by the integral of the extra width between
- * it and the caret -- erf, in closed form -- which keeps the frame under the
- * caret where it is and spaces the rest as if they really were that wide.
- * Layout never changes, so neither does scrolling or the step read off it
- * (centreOf() reads cached resting slots). The transform goes on what is INSIDE
- * each slot, through --lens, never on the slot: Chrome snaps to a slot's
- * transformed box, so moving the slot moved the snap point, the snap nudged
- * the strip a pixel, the lens followed, and the strip never came to rest.
- * They grow upwards, into a top padding the strip keeps for them (the
- * scroller clips anything outside its own box). */
+ * it and the caret -- erf, in closed form.
+ *
+ * The transform goes on what is INSIDE each slot, through --lens, never on the
+ * slot: Chrome snaps to a slot's transformed box, so moving the slot moved the
+ * snap point, and the strip never came to rest. The frames grow upwards, into
+ * a top padding the strip keeps for them. */
 const LENS_PEAK = 0.6;         // 1.6x on the frame under the caret
 const LENS_SIGMA = 1.15;       // in frames
 const LENS_RATE = 9;           // per second, opening and closing
@@ -673,14 +613,10 @@ function createHaptic() {
 
 /* ----------------------------------------------------------------- boot -- */
 
-/* Download every vertebra ahead of the click.
- *
- * Each one is its own ~750 kB file, and fetching it only once it is picked put
- * the whole download between the click and the bone. So once the reader gets
- * near the selector the rest are fetched in the background, two at a time and
- * outwards from the vertebra on show, since its neighbours are the likeliest
- * next pick. A picked vertebra that is still on its way is not delayed by
- * this: loadBlob hands back the request already in flight.
+/* Download every vertebra ahead of the click, once the reader gets near the
+ * selector: two at a time, outwards from the vertebra on show, since its
+ * neighbours are the likeliest next pick. A picked one still on its way is not
+ * delayed: loadBlob hands back the request already in flight.
  *
  * Not on a connection that asked to save data: the set is ~18 MB.
  */
@@ -718,13 +654,11 @@ async function boot() {
     return;
   }
 
+  // For the console.
   window.__miccai = { manifest };
 
-  // The opening loop is now the Blender render in #hero-stage, not the WebGL
-  // prototype: createHero() built the same shot live, which was how the shot
-  // was designed and timed, but a Cycles render carries the paper's own
-  // materials and contours and costs the visitor no GPU. js/hero.js is kept
-  // for reference and no longer mounted.
+  // The opening loop is the Blender render in #hero-stage. js/hero.js, the live
+  // WebGL prototype of the same shot, is kept for reference and not mounted.
 
   let timeline;
   let showRadius;
@@ -826,19 +760,12 @@ async function boot() {
 
 /* ------------------------------------------------- sideways overflow cue -- */
 
-/* Anything that scrolls sideways says so.
+/* Anything that scrolls sideways says so: on a phone, which draws no scrollbar,
+ * a cut table looks like a table that ends there.
  *
- * The results table is quoted from the paper with its columns intact, and the
- * BibTeX is quoted verbatim -- neither can be reflowed without ceasing to be
- * what it is, so on a narrow screen both have to be draggable. The problem is
- * never the dragging, it is that a cut table is indistinguishable from a table
- * that simply ends there, and a phone draws no scrollbar to give the game away.
- *
- * Done here rather than in the sheet because it depends on measurement: only a
- * box that actually overflows gets a cue, and only on the side that has
- * something on it. `scrollWidth - clientWidth - scrollLeft > 1` -- the 1 px is
- * not superstition, fractional layout widths leave a sub-pixel of scroll room
- * on boxes that fit, and without it every table on the page wears a fade.
+ * Measured rather than left to the sheet: only a box that overflows gets a cue,
+ * and only on the side that has something on it. The 1 px of tolerance is for
+ * fractional layout widths, which leave a sub-pixel of scroll on boxes that fit.
  */
 function markOverflow() {
   document.querySelectorAll('.table-wrap, .bibtex').forEach((box) => {
@@ -865,14 +792,8 @@ function markOverflow() {
       update();
     }, { passive: true });
 
-    // Both boxes, and this is the whole trick. A ResizeObserver on the
-    // scrolling box alone never fires after the first layout: the box is
-    // block-level, so its own width is settled from the start and never moves
-    // again. What changes is what is INSIDE it -- the table reaching its
-    // natural width, and then reaching a different one when the paper font
-    // finishes loading. Watching only the outer box measured 335 against 335
-    // once, concluded the table fitted, and left every cue switched off on a
-    // table that was in fact 300 px too wide.
+    // The content too, not only the box: the box is block-level, so its own
+    // width never moves, while the table's changes when the paper font loads.
     const ro = new ResizeObserver(update);
     ro.observe(box);
     if (box.firstElementChild) ro.observe(box.firstElementChild);

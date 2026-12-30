@@ -172,36 +172,19 @@ export function createControls(camera, dom) {
   controls.zoomSpeed = 0.7;
   controls.rotateSpeed = 0.8;
 
-  /* Touch is set up by armTouch() on the stage, not here: on a phone what one
-   * finger does depends on whether the reader has asked for the model, and
-   * that is a piece of state, not a constant. The mouse is untouched. */
+  // Touch is set per stage, by createStage().
   return controls;
 }
 
-/* One finger, but only once you have asked for it.
+/* Touch policy 'arm': the stage is inert until tapped, then one finger rotates
+ * it until a tap lands elsewhere. OrbitControls' one-finger rotate would
+ * otherwise trap a reader trying to scroll past the figure.
  *
- * OrbitControls' default is one-finger rotate. On a page that scrolls, that is
- * a trap: a reader who puts a thumb on the vertebra to get past it spins the
- * bone instead and never reaches the document -- and three of these screens are
- * most of a canvas. The first fix here was to give ONE to the page and rotation
- * to two fingers. Safe, and nearly invisible: nobody guesses a two-finger
- * gesture on a still image, so most visitors would never learn the model turns
- * at all.
+ * Armed on `click`, not `pointerdown`: a click only follows a tap that did not
+ * become a drag, so sweeping across the figure leaves it alone.
  *
- * So the stage is inert until it is tapped, and then one finger rotates it,
- * until a tap lands somewhere else. Two states, each with a visible label, and
- * a way out that does not require knowing anything.
- *
- * `click`, not `pointerdown`, is what arms it: a click only follows a tap that
- * did NOT become a drag, so a finger that sweeps across the figure to scroll
- * past it leaves the stage exactly as it was.
- *
- * touch-action has to be written on the element, not in the sheet, because
- * OrbitControls sets `style.touchAction = 'none'` on its own dom element in the
- * constructor -- an inline style no rule in the stylesheet can outrank. Left as
- * it found it, the idle stage would swallow the scroll gesture AND do nothing
- * with it, which is the trap again with extra steps.
- */
+ * touch-action is written on the element because OrbitControls sets it inline
+ * in its constructor, where no stylesheet rule can outrank it. */
 export function armTouch(container, controls) {
   const canvas = controls.domElement;
   let armed = null;
@@ -227,53 +210,34 @@ export function armTouch(container, controls) {
   return { release: () => set(false) };
 }
 
-/* The other two touch policies a stage can have on a phone.
- *
- * 'direct': the stage IS the gesture. One finger turns the model from the
- * first touch, two fingers zoom, and the page scrolls only from outside the
- * figure. Used by every 3D viewer on the page (steps, atlas, lungs); the
- * screen around each figure is what scrolls the page.
- *
- * 'none': the element handles its own pointer events (the spine picker), so
- * the browser must not claim a vertical drag to scroll the page. Written
- * inline for the same reason as in armTouch(): OrbitControls has already set
- * an inline touch-action, and no rule in the sheet can outrank it. */
+/* Touch policy 'direct': one finger turns the model from the first touch, two
+ * zoom, and the page scrolls only from outside the figure. */
 function directTouch(container, controls) {
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
   controls.domElement.style.touchAction = 'none';
   container.dataset.touch = 'direct';
-  return null;
 }
 
+/* Touch policy 'none': the element handles its own pointer events (the spine
+ * picker), so the browser must not take a vertical drag as a page scroll. */
 function ownTouch(controls) {
   controls.domElement.style.touchAction = 'none';
-  return null;
 }
 
 /* ------------------------------------------------------------ materials -- */
 
-/** Principled + the baked AO multiply.  Needs an `aAo` float attribute. */
-/* The kernel halo of video 2, as a shader.
+/* The kernel halo of video 2, as a shader: k = exp(-|q - q_w| / r), pushed
+ * through a colour ramp into both base colour and emission. The witness point
+ * q_w is wherever the pointer is, and the distance is measured on the CURRENT
+ * deformed geometry, as in the Blender script.
  *
- * In Blender it is a per-vertex scalar, k_j = exp(-|q_j - q_w| / r) with q_w a
- * witness point, pushed through a colour ramp and into both base colour and
- * emission. Here q_w is wherever the pointer is, so the same quantity follows
- * the mouse -- and because the viewer re-uploads `position` on every morph
- * frame, the distance is measured on the CURRENT deformed geometry, which is
- * what the Blender script does too ("recomputed on the moved points").
+ * Euclidean distance, not geodesic: that is what K is in the method. So the
+ * halo reaches round the bone, to points near in space but not along the
+ * surface. It surprises at first sight and it is correct.
  *
- * Euclidean distance, not geodesic: that is what K is in the method, and it
- * means the halo reaches round the bone -- points on the far side of the body
- * light up because they are near in space, not along the surface. It surprises
- * on first sight and it is correct.
- *
- * The ramp is lifted stop for stop from mat_halo(). Its comment explains why
- * it is cool and not warm: a warm ramp on a red bone, next to amber arrows,
- * put 95 % of the delivered frame between luminance 130 and 204 and the halo,
- * the surface and the field read as one smear. Plum -> indigo -> aqua separates
- * it from both, and stop 0 is the mesh's own red so the skirt fades into the
- * surface rather than ending on an edge. Values are linear-light, since that
- * is the space the fragment shader works in. */
+ * The ramp is mat_halo()'s, in linear light. It is cool so as to stand apart
+ * from the red bone, and stop 0 is the mesh's own red so the skirt fades into
+ * the surface rather than ending on an edge. */
 const HALO_RAMP = `
 vec3 haloRamp(float t) {
   vec3 c0 = vec3(1.0, 0.0345, 0.0424);
@@ -302,9 +266,8 @@ vec3 matcapShade(vec3 base, vec3 n) {
 }
 `;
 
-export function surfaceMaterial({
-  color, opacity = 1, roughness = ROUGHNESS, kernel = false,
-}) {
+/** Matcap shading and the baked AO multiply. Needs an `aAo` float attribute. */
+export function surfaceMaterial({ color, opacity = 1, kernel = false }) {
   const mat = new THREE.MeshMatcapMaterial({
     color,
     transparent: opacity < 1,
@@ -337,9 +300,11 @@ export function surfaceMaterial({
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 attribute float aAo;
-varying float vAo;\nvarying vec3 vKernelPos;`)
+varying float vAo;
+varying vec3 vKernelPos;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-  vAo = aAo;\n  vKernelPos = transformed;`);
+  vAo = aAo;
+  vKernelPos = transformed;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying float vAo;
@@ -349,36 +314,28 @@ uniform float uKernelRadius;
 uniform float uKernelMix;
 float vKernelShaped;
 ${HALO_RAMP}` : ''}`)
-      // Blender MixRGB MULTIPLY at factor f: A*(1-f) + A*B*f = A*(1-f+f*B).
       .replace('#include <normal_pars_fragment>', `#include <normal_pars_fragment>
 ${MATCAP_LOOKUP}`)
       // A matcap has no emissive stage: `emissive` (the atlas hover) and the
-      // halo's glow are added here instead.
+      // halo's glow, mat_halo()'s emission of strength 1.1 * k, are added here.
       .replace(
         'vec3 outgoingLight = diffuseColor.rgb * matcapColor.rgb;',
         `vec3 outgoingLight = matcapShade(diffuseColor.rgb, normal) + emissive;${kernel ? `
   outgoingLight += haloRamp(vKernelShaped) * (vKernelShaped * 1.1);` : ''}`,
       )
+      // Blender MixRGB MULTIPLY at factor f: A*(1-f) + A*B*f = A*(1-f+f*B).
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>${haloColour}
   diffuseColor.rgb *= (1.0 - ${AO_MIX.toFixed(3)} + ${AO_MIX.toFixed(3)} * vAo);`,
       );
-    if (kernel) {
-      // Emission strength 1.1 * k, on the ramp colour: mat_halo() again.
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-  totalEmissiveRadiance += haloRamp(vKernelShaped) * (vKernelShaped * 1.1);`,
-      );
-    }
   };
   // Distinct key, or three reuses another material's compiled program -- and
   // the two variants here differ, so the key has to say which one this is.
   mat.customProgramCacheKey = () =>
     `miccai-ao-matcap${kernel ? '-kernel' : ''}`;
 
-  // MeshStandardMaterial had one, and callers still write to it.
+  // Not matcap properties: they feed the `emissive` uniform above.
   mat.emissive = new THREE.Color(0x000000);
   mat.emissiveIntensity = 1;
 
@@ -474,7 +431,7 @@ export function syncMatcap(renderer, scene, camera) {
 
 /** mat_contour(): backfaces of a shell pushed out along the normal. */
 export function outlineMaterial(thickness) {
-  const mat = new THREE.ShaderMaterial({
+  return new THREE.ShaderMaterial({
     uniforms: {
       uThickness: { value: thickness },
       uColor: { value: new THREE.Color().setHex(isNight() ? CONTOUR_NIGHT : CONTOUR_DAY, THREE.SRGBColorSpace) },
@@ -496,18 +453,15 @@ export function outlineMaterial(thickness) {
       }`,
     side: THREE.BackSide,
   });
-  return mat;
 }
 
 /**
  * Screen-constant width, but never wider than the geometry can carry.
  *
- * TRAIT_FRACTION of the frame height is Blender's rule and it holds only while
- * the subject fills the frame.  Framing all 576 mm of spine makes that 2.1 mm
- * of world-space shell, and a 2.1 mm inverted hull around a 4 mm transverse
- * process puts its backfaces in front of the real surface everywhere -- the
- * outline stops being a rim and becomes a black fill.  Clamping to a fraction
- * of the mesh's own radius keeps the drawn look at every framing.
+ * TRAIT_FRACTION of the frame height is Blender's rule, and it holds only while
+ * the subject fills the frame. With all 576 mm of spine in view it makes a
+ * 2.1 mm shell around 4 mm transverse processes, and the outline becomes a
+ * black fill: hence the clamp to a fraction of the mesh's own radius.
  */
 export const OUTLINE_FRACTION = 0.012;
 
@@ -553,16 +507,12 @@ export function computeNormals(positions, index, normals) {
   return normals;
 }
 
-/**
- * Where a mesh actually lands on screen, in container pixels.
- *
- * Anchoring a label to a world-space extreme (the lowest Y, say) only reads as
- * "below" while the camera keeps its original orientation; orbit the figure and
- * the label wanders off. Projecting the eight bounding-box corners and taking
- * the screen-space extremes is orientation-proof and costs eight transforms.
- */
 const _corner = new THREE.Vector3();
 
+/**
+ * Where a mesh lands on screen, in container pixels. Read off the projected
+ * bounding box, so a label anchored to it stays put at any camera orientation.
+ */
 export function projectedBounds(geometry, camera, container) {
   if (!geometry.boundingBox) geometry.computeBoundingBox();
   const bb = geometry.boundingBox;
@@ -591,13 +541,14 @@ export function projectedBounds(geometry, camera, container) {
 /**
  * A viewer bound to one `.stage` element: sized to it, rendered only while it
  * is on screen, and torn down cleanly.  `onFrame(dt)` may return true to ask
- * for another frame when nothing else changed.
+ * for another frame when nothing else changed.  `touch` picks what a finger
+ * does on a phone: 'arm', 'direct' or 'none', see above.
  */
 export function createStage(container, { onFrame, onResize, radius = 1, touch: touchMode = 'arm' } = {}) {
   let renderer;
   try {
     renderer = createRenderer(container);
-  } catch (err) {
+  } catch {
     container.dataset.failed = 'true';
     container.dataset.failedMessage = 'This figure needs WebGL, which this browser blocked.';
     return null;
@@ -608,11 +559,11 @@ export function createStage(container, { onFrame, onResize, radius = 1, touch: t
   const controls = createControls(camera, renderer.domElement);
   // Phones only: with a mouse every stage keeps OrbitControls' own defaults.
   const phone = matchMedia('(max-width: 820px)').matches;
-  let touch = null;
+  let armed = null;
   if (phone) {
-    if (touchMode === 'direct') touch = directTouch(container, controls);
-    else if (touchMode === 'none') touch = ownTouch(controls);
-    else touch = armTouch(container, controls);
+    if (touchMode === 'direct') directTouch(container, controls);
+    else if (touchMode === 'none') ownTouch(controls);
+    else armed = armTouch(container, controls);
   }
 
   const stage = {
@@ -646,13 +597,12 @@ export function createStage(container, { onFrame, onResize, radius = 1, touch: t
   });
   resize.observe(container);
 
-  // A stage that is scrolled away costs nothing -- and must not still be
-  // holding one finger hostage when the reader comes back to it later.
+  // A stage scrolled away costs nothing, and is disarmed for the next visit.
   const observer = new IntersectionObserver(
     ([e]) => {
       stage.visible = e.isIntersecting;
       stage.dirty = true;
-      if (!e.isIntersecting && touch) touch.release();
+      if (!e.isIntersecting) armed?.release();
     },
     { rootMargin: '120px' },
   );

@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="css/paper.css?v=85">
+  <link rel="stylesheet" href="css/paper.css?v=86">
 
   <script>
     // Same key and classes as the main site, so the theme carries across.
@@ -48,12 +48,9 @@
     </svg>
   </a>
 
-  <!-- A phone only, level with the back arrow: hides the spine selector so the
-       vertebra can take the whole width. Shown by default. The icon is the
-       column the button hides, as the selector shows it: in profile, five
-       vertebrae down its S curve, bodies in front and growing towards the
-       lumbar end, each with its spinous process behind -- short at the neck,
-       long and steep in the thorax, thick and nearly level at the bottom. -->
+  <!-- A phone only: hides the spine selector so the vertebra can take the whole
+       width. The icon is that column in profile, five vertebrae down its S
+       curve. -->
   <button id="spine-btn" aria-label="Hide the spine" aria-pressed="true" aria-controls="spine-selector">
     <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" stroke="none" aria-hidden="true">
       <g stroke="currentColor" stroke-linecap="round">
@@ -86,21 +83,15 @@
     <!-- ------------------------------------------------------------ 1 hero -->
     <section class="screen" id="hero" data-title="Overview">
 
-      <!-- The loop is a full-bleed layer, not a block in the text column: it
-           spans the page and is free to run under the logos. It carries its own
-           alpha, so it sits on the page itself in either theme.
+      <!-- A full-bleed layer, not a block in the text column: it spans the page
+           and is free to run under the logos. It carries its own alpha, so it
+           sits on the page itself in either theme.
 
-           The sources are picked HERE, in script, rather than left to the
-           browser's own <source> walk. WebKit can play VP9 -- so it takes the
-           webm and is happy -- but it ignores the alpha that rides alongside it
-           in Matroska BlockAdditions, and plays the colour plane on its own: a
-           black rectangle, on every browser on iOS, since they are all WebKit.
-           No ordering of <source> elements fixes that, because the browser is
-           not failing, and the same walk that would push Safari past the webm
-           would push Chrome past the file meant for it. So: WebKit gets the
-           HEVC, which it decodes with alpha intact; everything else gets the
-           webm; and hero.mp4, H.264 flattened onto the light background, stays
-           as the floor for anything that can play neither. -->
+           The sources are picked in script rather than by the browser's own
+           <source> walk: WebKit plays the VP9 webm but ignores its alpha, and
+           shows a black rectangle. It gets the HEVC, whose alpha it decodes;
+           everything else gets the webm; hero.mp4, flattened onto the light
+           background, is the fallback for both. -->
       <div class="hero-video" id="hero-stage" aria-hidden="false">
         <video autoplay loop muted playsinline preload="auto"
           aria-label="A cloud of vertebrae gathers into one mean shape, which becomes a vertebra of a whole spine">
@@ -108,26 +99,24 @@
       </div>
       <script type="module">
         import { assetURL } from './js/asset-base.js';
-        (function () {
-          var v = document.querySelector('#hero-stage video');
-          // Not "is this Safari". iOS Chrome and iOS Firefox are WebKit too --
-          // their UA says CriOS and FxiOS, never Chrome -- and they have the
-          // same missing alpha. The test is the engine, not the brand.
-          var ua = navigator.userAgent;
-          var webkit = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
-          var srcs = webkit
-            ? [['assets/hero.hevc.mp4?v=4', 'video/mp4; codecs=hvc1'],
-               ['assets/hero.mp4?v=7', 'video/mp4']]
-            : [['assets/hero.webm?v=7', 'video/webm'],
-               ['assets/hero.mp4?v=7', 'video/mp4']];
-          srcs.forEach(function (s) {
-            var el = document.createElement('source');
-            el.src = assetURL(s[0]);
-            el.type = s[1];
-            v.appendChild(el);
-          });
-          v.load();
-        })();
+        const video = document.querySelector('#hero-stage video');
+        // The engine, not the brand: every browser on iOS is WebKit, and their
+        // user agents say CriOS or FxiOS, never Chrome.
+        const ua = navigator.userAgent;
+        const webkit = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
+        const sources = [
+          webkit
+            ? ['assets/hero.hevc.mp4?v=4', 'video/mp4; codecs=hvc1']
+            : ['assets/hero.webm?v=7', 'video/webm'],
+          ['assets/hero.mp4?v=7', 'video/mp4'],
+        ];
+        for (const [path, type] of sources) {
+          const source = document.createElement('source');
+          source.src = assetURL(path);
+          source.type = type;
+          video.appendChild(source);
+        }
+        video.load();
       </script>
 
       <div class="hero-grid">
@@ -146,13 +135,8 @@
         </div>
       </div>
 
-      <!-- The two ways out of this page. A direct child of the section, like
-           the logo row, rather than a cell of .hero-grid: it is pinned to the
-           right gutter and centred on the window, which is a position in the
-           section, not a position in the title's grid. Each sits on its own
-           halo -- one big soft ellipse of a single pastel, in a ::before, not a
-           border or a shadow, so the edge stays undefined and the thing reads
-           as light on the page rather than as a chrome button. -->
+      <!-- A child of the section rather than a cell of .hero-grid: it is centred
+           on the window, not on the title block. -->
       <div class="hero-cta">
         <a class="cta cta-code" href="https://github.com/scikit-shapes/scikit-shapes/tree/optimal-steps-miccai" target="_blank" rel="noopener">
           <span class="cta-thumb cta-thumb-code" aria-hidden="true">
@@ -162,13 +146,10 @@
           </span>
           <span class="cta-btn">Try our code<br>on your data!</span>
         </a>
-        <!-- The PDF is an asset of the same release as the hero videos, not a
-             file in the repo: it is 6 MB and has no business in main's
-             history. No target="_blank" and no assetURL() here -- GitHub
-             serves release assets as application/octet-stream, so the click
-             downloads the file and the page is never navigated away from.
-             (The `download` attribute is ignored cross-origin; it is left in
-             as the filename hint for anything that saves by other means.) -->
+        <!-- An asset of the same release as the hero videos, to keep its 6 MB
+             out of the repo. GitHub serves it as application/octet-stream, so
+             the click downloads it without leaving the page; `download` is
+             ignored cross-origin and only hints the filename. -->
         <a class="cta cta-paper" download="OptimalStepsFastDiffeo.pdf"
           href="https://github.com/hadrienbigoballand/website/releases/download/miccai-2026-assets-v2/OptimalStepsFastDiffeo.pdf">
           <img class="cta-thumb" src="assets/paper-page1.webp?v=2" width="720" height="932"
@@ -177,23 +158,15 @@
         </a>
       </div>
 
-      <!-- Direct child of the section, so the bottom band is the logos and the
-           loop is free to run over them. -->
       <div class="logos" id="logos"></div>
     </section>
 
     <!-- -------------------------------------------------------- contents -- -->
 
-    <!-- The contents list, as a screen of its own.
-         On a wide window this section has no box at all -- `display: contents`
-         -- and #rail is position:fixed, so it goes on being the rail down the
-         left margin, unfolded on the hero and folded elsewhere, exactly as
-         before. Nothing about the wide layout changes.
-         On a phone there is no margin to put a rail in, so the list becomes
-         what it is: a page of its own, second, right after the title. That is
-         also what gives the hero its screen back -- with the list out of it the
-         logos come up to the bottom of the first screen instead of being pushed
-         a hundred and sixty pixels past it. -->
+    <!-- On a phone, a page of its own right after the title. On a wide window
+         the section has no box at all (display: contents), and #rail, which is
+         position: fixed, is the rail down the left margin: unfolded on the
+         hero, folded elsewhere. -->
     <section class="screen contents-screen" id="contents" data-title="Contents">
       <nav id="rail" aria-label="Section navigation" data-expanded="true"></nav>
     </section>
@@ -306,17 +279,9 @@
       </div>
     </section>
 
-
-    <!-- The end of the page needs a snap point of its own.
-         Every screen is aligned `start`, which is the only anchor a screen has
-         -- and the last one is taller than the window, so its start sits 783 px
-         ABOVE the bottom of the document. Under mandatory snapping that made
-         the true bottom an invalid resting place: flinging to the end of the
-         page threw you back to the top of the references, and the BibTeX and
-         the contact line could not be reached that way at all. Measured on
-         WebKit: a hard scroll to the end landed on 4746 of a possible 5529.
-         A zero-height area aligned `end` gives the bottom a legal position.
-         With it, the same scroll lands on 5529. -->
+    <!-- A snap point for the end of the page. Screens are aligned `start`, and the
+         last one is taller than the window, so under mandatory snapping the
+         true bottom was not a legal resting place and could not be reached. -->
     <div id="snap-end" aria-hidden="true"></div>
   </main>
 
@@ -328,7 +293,7 @@
     </style>
   </noscript>
 
-  <script type="module" src="js/paper.js?v=49"></script>
+  <script type="module" src="js/paper.js?v=50"></script>
 </body>
 
 </html>
